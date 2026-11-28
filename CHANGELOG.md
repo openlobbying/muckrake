@@ -54,6 +54,15 @@ version can change behaviour.
 
 ### Fixed
 
+- `xref` builds its blocking index from empty on every run. nomenklatura keeps an index
+  folder's stopwords and filtered entries from the run that created them, so a reused
+  `data/xref-index/` blocked on the entities of its first run, and one left by an older
+  nomenklatura failed with `Table with name token_stats does not exist`.
+- The resolver's `created_at` and `deleted_at` columns are indexed (by `init_database`
+  and by `xref`). nomenklatura refreshes its in-memory resolver with a query on both
+  after every decision, so each auto-merge under `xref --threshold` scanned the whole
+  table; on a full corpus with a busy disk, a scan passed nomenklatura's 10 s statement
+  timeout and the run failed.
 - `xref` removes open suggestions whose source or target is no longer in the store before
   it writes new ones, and logs how many. They pointed at entities that had gone, such as
   composites replaced by NER splits, inflated the review queue, and would have become

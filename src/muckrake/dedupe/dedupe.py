@@ -1,4 +1,5 @@
 import logging
+import shutil
 
 from followthemoney import model
 from nomenklatura.db import make_session
@@ -8,7 +9,7 @@ from nomenklatura.resolver import Resolver
 from nomenklatura.xref import xref as nk_xref
 
 from muckrake.dataset import find_datasets, get_dataset_path, load_config
-from muckrake.db import open_resolver
+from muckrake.db import ensure_resolver_schema, open_resolver
 from muckrake.extract.ner.materialize import iter_dataset_statements
 from muckrake.settings import DATA_PATH, PROFILE_URL, SQL_URI
 from muckrake.store import get_level_store
@@ -62,7 +63,11 @@ def run_xref(
     dataset_names = [load_config(c).name for c in all_configs]
 
     store = get_level_store(dataset_names, fresh=True)
+    # nomenklatura keeps an index folder's stopwords and filtered entries from the
+    # run that created them, so a reused folder blocks on that run's entities (and
+    # one from an older nomenklatura can lack tables a newer one needs). Start empty.
     index_dir = DATA_PATH / "xref-index"
+    shutil.rmtree(index_dir, ignore_errors=True)
 
     algorithm_type = get_algorithm(algorithm)
     if algorithm_type is None:
@@ -70,6 +75,7 @@ def run_xref(
 
     entity_ids = load_statements(store, dataset_names)
 
+    ensure_resolver_schema(SQL_URI)
     # xref commits its suggestions in batches as it goes (session checkpoints).
     with make_session(SQL_URI) as session:
         resolver: Resolver = Resolver(session, create=True)
