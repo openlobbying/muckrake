@@ -65,6 +65,10 @@ Releases go to PyPI from tags on `main` only:
 2. Merge `develop` into `main` (a release pull request, merge commit).
 3. Tag the merge commit on `main` as `vX.Y.Z` and push the tag. The `Publish`
    workflow tests and uploads the package.
+4. Merge `main` back into `develop` (a pull request `main` → `develop`, merge
+   commit). `main` only accepts a release pull request that's up to date with it,
+   and each release adds a merge commit `develop` lacks. If this was skipped, the
+   next release pull request's **Update branch** button merges `main` in.
 
 Projects then pick the release up by bumping their pin
 ([Developing muckrake with a project](#developing-muckrake-with-a-project)).
