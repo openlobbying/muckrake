@@ -58,6 +58,18 @@ version can change behaviour.
 
 ### Fixed
 
+- `xref` builds its blocking index from empty on every run. nomenklatura keeps an index
+  folder's stopwords and filtered entries from the run that created them, so a reused
+  `data/xref-index/` blocked on the entities of its first run, and one left by an older
+  nomenklatura failed with `Table with name token_stats does not exist`.
+- `init_database` and `xref` add any index nomenklatura declares for the `resolver` and
+  `statement` tables that the database lacks, read from nomenklatura's own table
+  definitions. nomenklatura only creates a missing table, so tables made by an older
+  version lacked the indexes added since: the resolver's `created_at`, `deleted_at` and
+  `judgement, score` (4.13) and the statement table's `value` index. Without them, the
+  resolver refresh after every decision scanned the whole table, and on a full corpus
+  with a busy disk an `xref --threshold` run passed nomenklatura's 10 s statement
+  timeout. The first run after upgrading builds them (41 s on a 2.3 GB statement table).
 - `xref` removes open suggestions whose source or target is no longer in the store before
   it writes new ones, and logs how many. They pointed at entities that had gone, such as
   composites replaced by NER splits, inflated the review queue, and would have become
