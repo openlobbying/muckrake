@@ -215,20 +215,23 @@ def get_linker(uri: str = SQL_URI) -> Linker[Any]:
 
 
 def _create_resolver_table(engine: Engine) -> Table:
-    """Create the resolver table and its timestamp indexes if they're missing; return it.
+    """Create the resolver table if it's missing, add any index it lacks; return it.
 
-    nomenklatura refreshes its in-memory resolver after every decision with a query on
-    ``created_at`` and ``deleted_at``, and doesn't index either column. Without the
-    indexes, each refresh scans the whole table, so every auto-merge xref makes costs a
-    scan, and on a slow disk a scan can pass nomenklatura's statement timeout.
+    nomenklatura only creates a missing table, so a resolver table made before
+    nomenklatura 4.13 never gets the indexes it added then. Without them, the refresh
+    after every decision (a query on ``created_at`` and ``deleted_at``) scans the whole
+    table, and on a full corpus an xref run with ``--threshold`` passes nomenklatura's
+    statement timeout. The names match nomenklatura's, so a new table isn't changed.
     """
     with Session(engine) as session:
         resolver: Resolver = Resolver(session, create=True)
     with engine.begin() as conn:
-        for column in ("created_at", "deleted_at"):
-            conn.execute(
-                text(f"CREATE INDEX IF NOT EXISTS ix_resolver_{column} ON resolver({column})")
-            )
+        for name, columns in (
+            ("ix_resolver_created_at", "created_at"),
+            ("ix_resolver_deleted_at", "deleted_at"),
+            ("resolver_judgement_score", "judgement, score"),
+        ):
+            conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON resolver({columns})"))
     return resolver._table
 
 
