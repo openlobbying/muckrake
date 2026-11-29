@@ -8,6 +8,10 @@ version can change behaviour.
 
 ### Changed
 
+- `release-publish` writes Postgres's `statement` table in `canonical_id` order, so an
+  entity's statements share a few pages instead of being spread over the whole table in
+  statement-ID order. Reading an entity from a large release no longer takes a disk read
+  per statement. Publishing sorts the release once more.
 - The `ner-review` screen is rebuilt. Entities are in a table you move through
   with the arrow keys, with references shown as the entity they point to. Every
   edit happens on the screen, with no external editor: `Enter` edits an entity in

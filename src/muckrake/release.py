@@ -365,11 +365,16 @@ def _swap_in_release_postgres(engine: Engine, linker: Linker[Any], pack_path: Pa
     commit and are only blocked for the swap itself. Statements repeated in the
     pack resolve as the row-by-row upsert does: the last copy wins, except for
     ``first_seen``, which comes from the first.
+
+    Rows are written in ``canonical_id`` order, so an entity's statements share
+    a few pages of the table. In ``id`` order (a hash) they would be spread over
+    all of it, and reading one entity from a large release would take a disk
+    read per statement.
     """
     columns = [column.name for column in make_statement_table(MetaData()).columns]
     column_sql = ", ".join(f'"{name}"' for name in columns)
     select_sql = ", ".join(
-        "FIRST_VALUE(first_seen) OVER (PARTITION BY id ORDER BY seq)"
+        'FIRST_VALUE(first_seen) OVER (PARTITION BY id ORDER BY seq) AS "first_seen"'
         if name == "first_seen"
         else f'"{name}"'
         for name in columns
@@ -396,8 +401,10 @@ def _swap_in_release_postgres(engine: Engine, linker: Linker[Any], pack_path: Pa
         conn.execute(
             text(
                 f"INSERT INTO statement_new ({column_sql}) "
+                f"SELECT {column_sql} FROM ("
                 f"SELECT DISTINCT ON (id) {select_sql} FROM statement_load "
-                "ORDER BY id, seq DESC"
+                "ORDER BY id, seq DESC) AS latest "
+                "ORDER BY canonical_id, entity_id, id"
             )
         )
         create_identifier_index(conn, table="statement_new")
