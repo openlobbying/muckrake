@@ -214,24 +214,28 @@ def get_linker(uri: str = SQL_URI) -> Linker[Any]:
         return resolver.get_linker()
 
 
-def _create_resolver_table(engine: Engine) -> Table:
-    """Create the resolver table if it's missing, add any index it lacks; return it.
+def _add_missing_indexes(engine: Engine, table: Table) -> None:
+    """Create any index nomenklatura declares for ``table`` that the database lacks.
 
-    nomenklatura only creates a missing table, so a resolver table made before
-    nomenklatura 4.13 never gets the indexes it added then. Without them, the refresh
-    after every decision (a query on ``created_at`` and ``deleted_at``) scans the whole
-    table, and on a full corpus an xref run with ``--threshold`` passes nomenklatura's
-    statement timeout. The names match nomenklatura's, so a new table isn't changed.
+    nomenklatura only creates a missing table, so a table made by an older version
+    never gets the indexes added since (the resolver's ``created_at``, ``deleted_at``
+    and ``judgement, score`` in 4.13, the statement table's ``value`` index later).
+    Reading them from nomenklatura's own definitions keeps up with future versions.
     """
+    with engine.begin() as conn:
+        if conn.dialect.name == "postgresql":
+            # nomenklatura's engines cap statements at NOMENKLATURA_DB_STMT_TIMEOUT
+            # (10 s by default); indexing a full statement table takes longer.
+            conn.execute(text("SET LOCAL statement_timeout = 0"))
+        for index in table.indexes:
+            index.create(bind=conn, checkfirst=True)
+
+
+def _create_resolver_table(engine: Engine) -> Table:
+    """Create the resolver table if it's missing, add any index it lacks; return it."""
     with Session(engine) as session:
         resolver: Resolver = Resolver(session, create=True)
-    with engine.begin() as conn:
-        for name, columns in (
-            ("ix_resolver_created_at", "created_at"),
-            ("ix_resolver_deleted_at", "deleted_at"),
-            ("resolver_judgement_score", "judgement, score"),
-        ):
-            conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON resolver({columns})"))
+    _add_missing_indexes(engine, resolver._table)
     return resolver._table
 
 
@@ -281,6 +285,7 @@ def init_database(uri: str = SQL_URI) -> Engine:
         if inspector.has_table(table.name):
             continue
         table.create(bind=engine, checkfirst=True)
+    _add_missing_indexes(engine, statement_table)
     _ensure_artifact_sizes(engine, [dataset_run_artifacts, release_artifacts])
     _ensure_ner_candidates_review_columns(engine)
     _ensure_ner_candidates_constraints(engine)
