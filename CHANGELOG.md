@@ -6,6 +6,13 @@ version can change behaviour.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-29
+
+Tools to measure NER precision, backups of dedupe judgements, and xref fixes for
+a full corpus. A minor version: `review_candidate()` needs a `reviewer`,
+`ner-review` records who reviews, nameless NER fragments get new IDs at the next
+`load`, and `ner_candidates` gains four columns.
+
 ### Changed
 
 - `release-publish` writes Postgres's `statement` table in `canonical_id` order, so an
@@ -290,7 +297,8 @@ extraction runs at full scale with its paid results kept.
 See the [GitHub releases](https://github.com/openlobbying/muckrake/releases) for
 0.2.1 and before.
 
-[Unreleased]: https://github.com/openlobbying/muckrake/compare/v0.5.1...develop
+[Unreleased]: https://github.com/openlobbying/muckrake/compare/v0.6.0...develop
+[0.6.0]: https://github.com/openlobbying/muckrake/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/openlobbying/muckrake/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/openlobbying/muckrake/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/openlobbying/muckrake/compare/v0.3.1...v0.4.0
