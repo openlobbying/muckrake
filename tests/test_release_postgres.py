@@ -96,6 +96,26 @@ def test_repeated_statements_resolve_like_an_upsert(make_dataset, published_post
     assert rows == [("Organization",)]
 
 
+def test_statements_are_stored_by_entity(make_dataset, published_postgres):
+    # An entity's statements should sit together in the table, not in the
+    # hash order of their IDs, so reading one entity reads a few pages.
+    name, pack_path = make_dataset(
+        [
+            {
+                "schema": "Company",
+                "id": f"company-{i}",
+                "properties": {"name": [f"Company {i}"], "jurisdiction": ["md"]},
+            }
+            for i in range(20)
+        ]
+    )
+    _publish(name, pack_path)
+
+    stored = [row[0] for row in _query("SELECT canonical_id FROM statement ORDER BY ctid")]
+    assert len(set(stored)) == 20
+    assert stored == sorted(stored)
+
+
 def test_failed_publish_keeps_previous_release(make_dataset, published_postgres, monkeypatch):
     name, pack_path = make_dataset(
         [
