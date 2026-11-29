@@ -28,12 +28,16 @@ Named-entity recognition:
                they are.
 
 Deduplicate:
-  xref            Generate deduplication candidates.
-  xref-prune      Remove dedupe candidates from the resolver.
-  dedupe          Interactively judge candidates.
-  dedupe-manual   Manually merge entities as duplicates.
-  dedupe-explode  Undo deduplication by exploding a merged cluster.
-  dedupe-edges    Deduplicate Representation edges across datasets in resolver.
+  xref             Generate deduplication candidates.
+  xref-prune       Remove dedupe candidates from the resolver.
+  dedupe           Interactively judge candidates.
+  dedupe-manual    Manually merge entities as duplicates.
+  dedupe-explode   Undo deduplication by exploding a merged cluster.
+  dedupe-edges     Deduplicate Representation edges across datasets in resolver.
+  resolver-export  Save the resolver's judgements to a JSON lines file (.gz to
+                   compress).
+  resolver-import  Add judgements from an export; pairs already judged here are kept as
+                   they are.
 
 Build releases:
   release-build    Build an immutable release artifact from dataset runs.
@@ -104,10 +108,18 @@ Usage: muckrake ner-review [OPTIONS] [DATASET_NAME]
   Review pending NER extraction candidates.
 
 Options:
-  --limit INTEGER  Max pending candidates
-  --auto           Approve every pending split without review; reject unsplit
-                   extractions
-  --help           Show this message and exit.
+  --limit INTEGER         Max pending candidates
+  --auto                  Approve every pending split without review; reject unsplit
+                          extractions
+  --sample INTEGER RANGE  Review a sample of N random auto-approved candidates: draw
+                          only enough to bring the sample up to N, then review those not
+                          yet decided by a person (rerun to resume)  [x>=1]
+  --rejected              With --sample, sample auto-rejected candidates instead of
+                          auto-approved ones
+  --reviewer TEXT         Name recorded as the reviewer of each decision (default:
+                          MUCKRAKE_REVIEWER, then your login name). Name a model
+                          reviewer model:<name>
+  --help                  Show this message and exit.
 ```
 
 ## `muckrake ner-export`
@@ -204,6 +216,32 @@ Options:
   --max-gap-days INTEGER  Maximum allowed gap days between adjacent edges  [default: 1]
   --dry-run               Show changes only
   --help                  Show this message and exit.
+```
+
+## `muckrake resolver-export`
+
+```text
+Usage: muckrake resolver-export [OPTIONS] PATH
+
+  Save the resolver's judgements to a JSON lines file (.gz to compress).
+
+  By default only judgements made by a person are saved; automatic ones can be
+  regenerated. Suggestions are never saved.
+
+Options:
+  --all   Also export judgements made automatically (by xref and dedupe-edges)
+  --help  Show this message and exit.
+```
+
+## `muckrake resolver-import`
+
+```text
+Usage: muckrake resolver-import [OPTIONS] PATH
+
+  Add judgements from an export; pairs already judged here are kept as they are.
+
+Options:
+  --help  Show this message and exit.
 ```
 
 ## `muckrake release-build`

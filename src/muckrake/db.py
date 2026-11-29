@@ -57,6 +57,14 @@ def get_ner_candidates_table(metadata: MetaData | None = None) -> Table:
         Column("status", String(), nullable=False),
         Column("reviewer", String(), nullable=True),
         Column("reviewed_at", String(), nullable=True),
+        # When the candidate was drawn into a review sample (ner-review --sample), and
+        # its automatic status then, which says which pool it was drawn from.
+        Column("sampled_at", String(), nullable=True),
+        Column("sampled_status", String(), nullable=True),
+        # When a reviewer last saved an edited extraction in the review UI, and the
+        # extraction as it was before the first edit.
+        Column("edited_at", String(), nullable=True),
+        Column("original_extraction_json", Text(), nullable=True),
         Column("extraction_json", Text(), nullable=False),
         Column("created_at", String(), nullable=False),
         Column("updated_at", String(), nullable=False),
@@ -206,11 +214,34 @@ def get_linker(uri: str = SQL_URI) -> Linker[Any]:
         return resolver.get_linker()
 
 
+def _add_missing_indexes(engine: Engine, table: Table) -> None:
+    """Create any index nomenklatura declares for ``table`` that the database lacks.
+
+    nomenklatura only creates a missing table, so a table made by an older version
+    never gets the indexes added since (the resolver's ``created_at``, ``deleted_at``
+    and ``judgement, score`` in 4.13, the statement table's ``value`` index later).
+    Reading them from nomenklatura's own definitions keeps up with future versions.
+    """
+    with engine.begin() as conn:
+        if conn.dialect.name == "postgresql":
+            # nomenklatura's engines cap statements at NOMENKLATURA_DB_STMT_TIMEOUT
+            # (10 s by default); indexing a full statement table takes longer.
+            conn.execute(text("SET LOCAL statement_timeout = 0"))
+        for index in table.indexes:
+            index.create(bind=conn, checkfirst=True)
+
+
 def _create_resolver_table(engine: Engine) -> Table:
-    """Create the resolver table if it's missing; return it."""
+    """Create the resolver table if it's missing, add any index it lacks; return it."""
     with Session(engine) as session:
         resolver: Resolver = Resolver(session, create=True)
+    _add_missing_indexes(engine, resolver._table)
     return resolver._table
+
+
+def ensure_resolver_schema(uri: str = SQL_URI) -> None:
+    """Create the resolver table and its indexes if they're missing."""
+    _create_resolver_table(get_engine(uri))
 
 
 def get_database_dialect(uri: str = SQL_URI) -> str:
@@ -254,7 +285,9 @@ def init_database(uri: str = SQL_URI) -> Engine:
         if inspector.has_table(table.name):
             continue
         table.create(bind=engine, checkfirst=True)
+    _add_missing_indexes(engine, statement_table)
     _ensure_artifact_sizes(engine, [dataset_run_artifacts, release_artifacts])
+    _ensure_ner_candidates_review_columns(engine)
     _ensure_ner_candidates_constraints(engine)
     _ensure_dataset_run_constraints(engine)
     _ensure_release_constraints(engine)
@@ -384,6 +417,21 @@ def create_search_view(
             f"CREATE INDEX {view}_names_text_trgm_idx ON {view} USING GIN (names_text gin_trgm_ops)"
         )
     )
+
+
+def _ensure_ner_candidates_review_columns(engine: Engine) -> None:
+    """Add the sample and edit columns to ``ner_candidates`` tables made before them."""
+    columns = {c["name"] for c in inspect(engine).get_columns("ner_candidates")}
+    added = {
+        "sampled_at": "VARCHAR",
+        "sampled_status": "VARCHAR",
+        "edited_at": "VARCHAR",
+        "original_extraction_json": "TEXT",
+    }
+    for name, sql_type in added.items():
+        if name not in columns:
+            with engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE ner_candidates ADD COLUMN {name} {sql_type}"))
 
 
 def _ensure_ner_candidates_constraints(engine: Engine) -> None:

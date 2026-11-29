@@ -6,6 +6,90 @@ version can change behaviour.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-29
+
+Tools to measure NER precision, backups of dedupe judgements, and xref fixes for
+a full corpus. A minor version: `review_candidate()` needs a `reviewer`,
+`ner-review` records who reviews, nameless NER fragments get new IDs at the next
+`load`, and `ner_candidates` gains four columns.
+
+### Changed
+
+- `release-publish` writes Postgres's `statement` table in `canonical_id` order, so an
+  entity's statements share a few pages instead of being spread over the whole table in
+  statement-ID order. Reading an entity from a large release no longer takes a disk read
+  per statement. Publishing sorts the release once more.
+- The `ner-review` screen is rebuilt. Entities are in a table you move through
+  with the arrow keys, with references shown as the entity they point to. Every
+  edit happens on the screen, with no external editor: `Enter` edits an entity in
+  a form, `a` adds one, `d` deletes one and the references to it, `s` splits one
+  into a Person, a body and an Employment (`Ctrl+T` moves the text after the
+  cursor into the body's name), and `e` edits the JSON with checks as you type. `z` undoes the last decision, and a progress line shows your place
+  and, for a sample, its running counts, split by reviewer once more than one
+  has decided. The prompt review used without a
+  terminal still opens `$EDITOR` for `e`.
+- `ner-review` records who is reviewing: `--reviewer NAME`, or `MUCKRAKE_REVIEWER`, or the
+  login name (`root` is refused). It no longer records every person as `muckrake/ner-review`.
+  Reviewer names give the kind of decision: `muckrake/auto` is automatic, `model:<name>` is a
+  model, and any other name is a person. `review_kind()` reads them, and `sample_results()`
+  adds a `by_kind` breakdown. `review_candidate()` now needs a `reviewer`.
+
+### Added
+
+- `resolver-export PATH` and `resolver-import PATH` save and restore the resolver's
+  judgements, as `ner-export` and `ner-import` do for NER decisions: a person's judgements
+  by default, every judgement with `--all`, never suggestions (`.gz` to compress). Import
+  never overrides a decision already in the database.
+- `ner-review --sample N` reviews a sample of N random candidates that `--auto`
+  approved, so the precision of its splits can be measured. N is the sample's
+  size: only enough candidates to reach it are drawn, so running the same
+  command again resumes the review. With `--rejected` it samples the candidates `--auto` rejected
+  instead, to measure how often a composite name was left whole. After the
+  review it prints the pool's counts; `sample_results` returns them for both
+  pools, with approvals split into unedited and edited, so a corrected split
+  isn't counted as right. `ner_candidates` gains nullable `sampled_at` and
+  `sampled_status` columns.
+- The review UI records when a reviewer saves an edited extraction, in a new
+  nullable `ner_candidates.edited_at` column, and keeps the extraction from
+  before the first edit in `original_extraction_json`.
+- `sample_results` also breaks each pool's counts down by reviewer, under
+  `by_reviewer`, so decisions by a person and by a model are reported apart; the
+  pool's own counts stay the totals. The command prints a line per reviewer.
+- `sample_results` also counts per entity (checked, kept, removed, added),
+  comparing an edited extraction with its original, so the accuracy of the
+  extracted entities can be measured as well as that of whole splits.
+  Candidates edited before originals were kept count per split only, as
+  `edited_without_original`.
+- `init_database` adds the four new columns to existing tables, and
+  `ner-export` / `ner-import` carry them (older exports import with them unset).
+
+### Fixed
+
+- `xref` builds its blocking index from empty on every run. nomenklatura keeps an index
+  folder's stopwords and filtered entries from the run that created them, so a reused
+  `data/xref-index/` blocked on the entities of its first run, and one left by an older
+  nomenklatura failed with `Table with name token_stats does not exist`.
+- `init_database` and `xref` add any index nomenklatura declares for the `resolver` and
+  `statement` tables that the database lacks, read from nomenklatura's own table
+  definitions. nomenklatura only creates a missing table, so tables made by an older
+  version lacked the indexes added since: the resolver's `created_at`, `deleted_at` and
+  `judgement, score` (4.13) and the statement table's `value` index. Without them, the
+  resolver refresh after every decision scanned the whole table, and on a full corpus
+  with a busy disk an `xref --threshold` run passed nomenklatura's 10 s statement
+  timeout. The first run after upgrading builds them (41 s on a 2.3 GB statement table).
+- `xref` removes open suggestions whose source or target is no longer in the store before
+  it writes new ones, and logs how many. They pointed at entities that had gone, such as
+  composites replaced by NER splits, inflated the review queue, and would have become
+  judgements about nothing under an auto-merge threshold. Judgements are never removed
+  ([xref keeps suggestions for entities that no longer exist](https://github.com/openlobbying/muckrake/issues/55)).
+- Applying an approved NER split no longer merges relationships from different
+  splits. A fragment without a name, such as an `Employment`, was given an ID
+  hashed from its properties before its `$ref:` values were resolved, so every
+  split's "`$ref:p1` employed by `$ref:o1`" with the same role shared one ID.
+  The ID is now hashed after the refs are resolved. Nameless fragments get new
+  IDs at the next `load`
+  ([NER: relationship fragments from different splits share an ID, merging unrelated relationships](https://github.com/openlobbying/muckrake/issues/73)).
+
 ## [0.5.1] - 2026-11-25
 
 A patch release: a release over 2 GiB can be built.
@@ -213,7 +297,8 @@ extraction runs at full scale with its paid results kept.
 See the [GitHub releases](https://github.com/openlobbying/muckrake/releases) for
 0.2.1 and before.
 
-[Unreleased]: https://github.com/openlobbying/muckrake/compare/v0.5.1...develop
+[Unreleased]: https://github.com/openlobbying/muckrake/compare/v0.6.0...develop
+[0.6.0]: https://github.com/openlobbying/muckrake/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/openlobbying/muckrake/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/openlobbying/muckrake/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/openlobbying/muckrake/compare/v0.3.1...v0.4.0
