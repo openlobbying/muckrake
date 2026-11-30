@@ -10,9 +10,9 @@ version can change behaviour.
 
 - `release-publish` on Postgres fills the new `statement` table before it has a primary
   key or indexes and builds them afterwards, and deduplicates and orders the rows in one
-  sort instead of two. On a generated 10M-statement corpus the insert took 4× less time
-  and wrote a fifth of the WAL (see #83). The phase that builds them is timed as
-  `indexes`.
+  sort instead of two. On a generated 30M-statement corpus with Postgres's default
+  settings, publishing took 545 s instead of 4,288 s and wrote 12 GB of WAL instead of
+  157 GB (see #83). The phase that builds them is timed as `indexes`.
 - `release-publish` on Postgres runs `ANALYZE` on the new `statement` table and search
   view before swapping them in, so the planner has statistics from the first query (#80).
 - `crawl`, `release-build` and `release-publish` time each of their phases, with wall and
