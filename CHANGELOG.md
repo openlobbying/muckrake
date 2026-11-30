@@ -8,6 +8,13 @@ version can change behaviour.
 
 ### Changed
 
+- `release-publish` on Postgres fills the new `statement` table before it has a primary
+  key or indexes and builds them afterwards, and deduplicates and orders the rows in one
+  sort instead of two. On a generated 10M-statement corpus the insert took 4× less time
+  and wrote a fifth of the WAL (see #83). The phase that builds them is timed as
+  `indexes`.
+- `release-publish` on Postgres runs `ANALYZE` on the new `statement` table and search
+  view before swapping them in, so the planner has statistics from the first query (#80).
 - `crawl`, `release-build` and `release-publish` time each of their phases, with wall and
   CPU time, and log them with `-v`. Crawl runs keep their timings under `timings` in
   `stats_json`. Releases have a new `stats_json` column, which keeps them under `build`

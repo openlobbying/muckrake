@@ -15,6 +15,7 @@ from nomenklatura.db import Session, get_engine, make_statement_table
 from nomenklatura.resolver import Linker, Resolver
 from sqlalchemy import MetaData, delete, desc, select, text, update
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.schema import CreateIndex, CreateTable
 
 from muckrake.artifacts import get_artifact_store
 from muckrake.dataset import find_datasets, load_config
@@ -405,25 +406,39 @@ def _swap_in_release_postgres(
 ) -> None:
     """Build the release in new tables and swap them in, in one transaction.
 
-    The pack is streamed with COPY into a temporary table, deduplicated into
-    ``statement_new`` and indexed there, along with a new search view. Swapping
-    is a few renames at the end, so readers see the previous release until the
-    commit and are only blocked for the swap itself. Statements repeated in the
-    pack resolve as the row-by-row upsert does: the last copy wins, except for
-    ``first_seen``, which comes from the first.
+    The pack is streamed with COPY into a temporary table and deduplicated into
+    ``statement_new``, along with a new search view. Swapping is a few renames at
+    the end, so readers see the previous release until the commit and are only
+    blocked for the swap itself. Statements repeated in the pack resolve as the
+    row-by-row upsert does: the last copy wins, except for ``first_seen``, which
+    comes from the first.
+
+    ``statement_new`` is filled before it has a primary key or any index, and
+    they are built afterwards, one sort each. Filling an indexed table updates
+    every index row by row, which at tens of millions of rows is several times
+    slower and writes many times the table's size to the WAL.
 
     Rows are written in ``canonical_id`` order, so an entity's statements share
     a few pages of the table. In ``id`` order (a hash) they would be spread over
     all of it, and reading one entity from a large release would take a disk
-    read per statement.
+    read per statement. A statement's ID is a hash of its entity ID (among
+    other things), and the canonical ID follows from the entity ID, so one sort
+    by ``canonical_id, entity_id, id`` also brings repeated statements together:
+    deduplicating needs no sort of its own. Should two rows ever share an ID but
+    not an entity, the primary key fails to build and the publish rolls back.
 
-    The transaction is committed explicitly, so ``timer`` can time the commit
-    (flushing and syncing what the build wrote) apart from the build itself.
+    The new tables are analysed before the swap, so the live table always has
+    planner statistics. The transaction is committed explicitly, so ``timer``
+    can time the commit (flushing and syncing what the build wrote) apart from
+    the build itself.
     """
-    columns = [column.name for column in make_statement_table(MetaData()).columns]
+    table = make_statement_table(MetaData(), name="statement_new")
+    columns = [column.name for column in table.columns]
     column_sql = ", ".join(f'"{name}"' for name in columns)
+    group = "canonical_id, entity_id, id"
     select_sql = ", ".join(
-        'FIRST_VALUE(first_seen) OVER (PARTITION BY id ORDER BY seq) AS "first_seen"'
+        f"LAST_VALUE(first_seen) OVER (PARTITION BY {group} ORDER BY seq DESC "
+        'ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS "first_seen"'
         if name == "first_seen"
         else f'"{name}"'
         for name in columns
@@ -451,20 +466,37 @@ def _swap_in_release_postgres(
                 copy.write_row([seq, *(row[name] for name in columns)])
 
         with timer.phase("insert"):
-            make_statement_table(MetaData(), name="statement_new").create(conn)
+            conn.execute(CreateTable(table))
+            # The primary key is built with the indexes, after the rows are in.
+            constraints = conn.execute(
+                text(
+                    "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
+                    "WHERE conrelid = 'statement_new'::regclass AND contype IN ('p', 'u')"
+                )
+            ).all()
+            for name, _ in constraints:
+                conn.execute(text(f'ALTER TABLE statement_new DROP CONSTRAINT "{name}"'))
             conn.execute(
                 text(
                     f"INSERT INTO statement_new ({column_sql}) "
-                    f"SELECT {column_sql} FROM ("
-                    f"SELECT DISTINCT ON (id) {select_sql} FROM statement_load "
-                    "ORDER BY id, seq DESC) AS latest "
-                    "ORDER BY canonical_id, entity_id, id"
+                    f"SELECT DISTINCT ON ({group}) {select_sql} FROM statement_load "
+                    f"ORDER BY {group}, seq DESC"
                 )
             )
+        with timer.phase("indexes"):
+            for name, definition in constraints:
+                conn.execute(
+                    text(f'ALTER TABLE statement_new ADD CONSTRAINT "{name}" {definition}')
+                )
+            for index in table.indexes:
+                conn.execute(CreateIndex(index))
         with timer.phase("identifier_index"):
             create_identifier_index(conn, table="statement_new")
         with timer.phase("search_view"):
             create_search_view(conn, view="entity_search_new", table="statement_new")
+        with timer.phase("analyze"):
+            conn.execute(text("ANALYZE statement_new"))
+            conn.execute(text("ANALYZE entity_search_new"))
 
         with timer.phase("swap"):
             conn.execute(text("DROP MATERIALIZED VIEW IF EXISTS entity_search"))

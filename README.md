@@ -259,7 +259,7 @@ FROM releases ORDER BY id DESC;
 |---|---|
 | `crawl` | `load_timestamps` (reading the previous run's `first_seen`), `crawler`, `record_artifacts` (hashing), `copy_output` |
 | `release-build` | `ner_plan`, `write_pack`, `store_pack` |
-| `release-publish`, Postgres | `copy_resolver`, `copy` (parsing the pack and `COPY`), `insert` (deduplicating, sorting and indexing into the new table), `identifier_index`, `search_view`, `swap`, `commit` |
+| `release-publish`, Postgres | `copy_resolver`, `copy` (parsing the pack and `COPY`), `insert` (deduplicating and sorting into the new table), `indexes` (the primary key and nomenklatura's indexes, built after the rows are in), `identifier_index`, `search_view`, `analyze`, `swap`, `commit` |
 | `release-publish`, SQLite | `copy_resolver`, `write`, `search_view` |
 
 For a corpus of a chosen size without a project's data, the
