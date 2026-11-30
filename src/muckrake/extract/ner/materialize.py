@@ -112,6 +112,9 @@ def build_replacement_plan(
     pack_path: Path, candidates: dict[tuple[str, str], dict]
 ) -> dict[str, list[tuple[str, str, dict[str, list[str]]]]]:
     replacements: dict[str, list[tuple[str, str, dict[str, list[str]]]]] = {}
+    if not candidates:
+        # Nothing to look for, so the pack needn't be read.
+        return replacements
     with open(pack_path, "rb") as fh:
         for stmt in read_pack_statements(fh):
             if stmt.prop != "name":

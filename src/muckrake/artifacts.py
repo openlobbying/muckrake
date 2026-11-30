@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -42,11 +43,23 @@ class LocalArtifactStore:
             size_bytes=path.stat().st_size,
         )
 
-    def put_file(self, source_path: Path, storage_key: str) -> StoredArtifact:
+    def put_file(self, source_path: Path, storage_key: str, move: bool = False) -> StoredArtifact:
+        """Copy a file in, or with ``move`` rename it into place (from ``temp_dir()``,
+        which is on the store's filesystem, that writes nothing again)."""
         target_path = self.resolve_path(storage_key)
         target_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source_path, target_path)
+        if move:
+            shutil.move(source_path, target_path)
+        else:
+            shutil.copy2(source_path, target_path)
         return self.describe(storage_key)
+
+    def temp_dir(self, prefix: str) -> Path:
+        """A new temporary directory inside the store, for files that will be moved
+        in. The system's temporary directory may be a small RAM disk."""
+        parent = self.root / "tmp"
+        parent.mkdir(parents=True, exist_ok=True)
+        return Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
 
     def put_bytes(self, data: bytes, storage_key: str) -> StoredArtifact:
         target_path = self.resolve_path(storage_key)

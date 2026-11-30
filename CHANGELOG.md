@@ -8,6 +8,18 @@ version can change behaviour.
 
 ### Changed
 
+- `release-build` copies the datasets' packs into the release pack byte for byte when
+  there are no NER replacements to apply, instead of parsing and writing every statement
+  again, and doesn't read the packs for an NER plan when no candidate is approved. It
+  checks each pack's header, and fails on a pack that doesn't end in a newline. Publishing
+  deduplicates and skips unknown properties as before, so the published data is the same.
+  `load` and `dedupe` skip the NER pass without candidates too. On a generated
+  30M-statement corpus, `release-build` took 13 s instead of 270 s (see #83).
+- `release-build` writes the release pack in a temporary directory inside the artifact
+  store and moves it into place, instead of writing it to the system's temporary directory
+  (which may be a small RAM disk) and copying it (#80).
+- `load` on Postgres runs `VACUUM (ANALYZE)` on the statement table after reloading, so
+  the space of the rows it replaced is reused and xref and dedupe get fresh statistics.
 - `crawl`, `release-build` and `release-publish` time each of their phases, with wall and
   CPU time, and log them with `-v`. Crawl runs keep their timings under `timings` in
   `stats_json`. Releases have a new `stats_json` column, which keeps them under `build`

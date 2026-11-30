@@ -1,6 +1,8 @@
 import logging
 from pathlib import Path
 
+from sqlalchemy import text
+
 from muckrake.artifacts import get_artifact_store
 from muckrake.dataset import find_datasets, get_dataset_path, load_config
 from muckrake.extract.ner.materialize import iter_dataset_statements
@@ -59,5 +61,13 @@ def run_load(dataset_name: str | None = None, run_id: int | None = None):
     with store.writer() as writer:
         for ds_name in dataset_names:
             load_dataset_statements(ds_name, writer, run_id=run_id)
+
+    if store.engine.dialect.name == "postgresql":
+        # Reloading deletes every row it replaces. Vacuum so their space is reused
+        # by the next load, and analyse so xref and dedupe plan their queries on
+        # the new rows. VACUUM can't run inside a transaction.
+        log.info("Vacuuming and analysing the statement table...")
+        with store.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.execute(text(f'VACUUM (ANALYZE) "{store.table.name}"'))
 
     refresh_search_index()
