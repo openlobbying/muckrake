@@ -6,6 +6,26 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Changed
+
+- `crawl`, `release-build` and `release-publish` time each of their phases, with wall and
+  CPU time, and log them with `-v`. Crawl runs keep their timings under `timings` in
+  `stats_json`. Releases have a new `stats_json` column, which keeps them under `build`
+  and `publish`, and a `built_at` column, because publishing moves `finished_at` on.
+  `init_database` adds both columns to an existing `releases` table. On Postgres,
+  `release-publish` commits its transaction explicitly so the commit is timed apart from
+  the build.
+
+### Added
+
+- An example `bench` dataset (`examples/bench_dataset/`) that generates a corpus of
+  `BENCH_COMPANIES` companies (about 34 statements each), the same on every run, to
+  benchmark the pipeline without a project's data.
+- `scripts/bench.py` runs `crawl`, `release-build` and `release-publish` on the bench
+  dataset (or on a project's packs) and reports each step's wall and CPU time, peak
+  memory, Postgres WAL, temp files and checkpoints, its phases and the slowest
+  statements (`pg_stat_statements`), as Markdown.
+
 ## [0.6.0] - 2026-11-29
 
 Tools to measure NER precision, backups of dedupe judgements, and xref fixes for

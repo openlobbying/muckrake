@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 from nomenklatura.db import get_engine
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
 
 from muckrake import settings
 from muckrake.artifacts import get_artifact_store
@@ -62,6 +63,45 @@ def test_release_build_then_publish_copies_statements(make_dataset):
     assert len(published) == 1
     assert published[0].schema.name == "Company"
     assert published[0].get("name") == ["ACME Ltd"]
+
+
+def test_release_records_build_and_publish_timings(make_dataset):
+    name, pack_path = make_dataset([{"schema": "Company", "properties": {"name": ["ACME Ltd"]}}])
+    _register_successful_run(name, pack_path)
+    release_id = run_release_build([name])
+
+    built = get_release(release_id)
+    assert built.built_at is not None and built.published_at is None
+    timings = json.loads(built.stats_json)["timings"]
+    assert set(timings) == {"build"}
+    assert {"ner_plan", "write_pack", "store_pack", "total"} == set(timings["build"])
+
+    run_release_publish(release_id)
+    published = get_release(release_id)
+    # Publishing moves finished_at on, but the build time stays.
+    assert published.built_at == built.built_at
+    assert published.finished_at != built.finished_at
+    timings = json.loads(published.stats_json)["timings"]
+    assert set(timings) == {"build", "publish"}
+    assert {"copy_resolver", "write", "search_view", "total"} == set(timings["publish"])
+
+
+def test_init_database_adds_release_columns(tmp_path):
+    """A releases table made before built_at and stats_json gets them."""
+    uri = f"sqlite:///{tmp_path / 'old.db'}"
+    engine = get_engine(uri)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """CREATE TABLE releases (
+                    id INTEGER PRIMARY KEY, status VARCHAR NOT NULL, triggered_by VARCHAR,
+                    code_version VARCHAR, notes TEXT, error_message TEXT,
+                    created_at VARCHAR NOT NULL, finished_at VARCHAR, published_at VARCHAR)"""
+            )
+        )
+    init_database(uri)
+    columns = {column["name"] for column in inspect(engine).get_columns("releases")}
+    assert {"built_at", "stats_json"} <= columns
 
 
 def test_publish_indexes_references_and_identifiers(make_dataset):

@@ -259,3 +259,33 @@ def test_error_group_keeps_type_and_first_clause():
         error_group("ValueError: UNKNOWN FINGERPRINT: abc123") == "ValueError: UNKNOWN FINGERPRINT"
     )
     assert error_group("KeyError: 'name'") == "KeyError: 'name'"
+
+
+def test_crawl_records_phase_timings(unit_dataset):
+    ds = unit_dataset()
+    ds.plan(["a"])
+    run_crawl(ds.config)
+
+    run = get_latest_crawl_run(ds.name)
+    assert run is not None
+    timings = json.loads(run.stats_json)["timings"]
+    assert set(timings) == {
+        "load_timestamps",
+        "crawler",
+        "record_artifacts",
+        "copy_output",
+        "total",
+    }
+    assert set(timings["crawler"]) == {"seconds", "cpu_seconds"}
+
+
+def test_failed_crawl_records_timings_without_copying(unit_dataset):
+    ds = unit_dataset()
+    ds.plan(["a", "b"], crash_at="b")
+    with pytest.raises(RuntimeError):
+        run_crawl(ds.config)
+
+    run = get_latest_crawl_run(ds.name)
+    assert run is not None and run.status == "failed"
+    timings = json.loads(run.stats_json)["timings"]
+    assert "crawler" in timings and "copy_output" not in timings

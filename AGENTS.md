@@ -39,6 +39,8 @@ Pipeline stages, in order, with on-disk/DB handoffs between them:
 4. **Dedupe** (`src/muckrake/dedupe/`, see its README) — `xref` generates resolver suggestions via `nomenklatura`; `dedupe` is the review TUI; `dedupe-edges` collapses duplicate `Representation` edges. Resolver state lives in the working DB. `xref`, `dedupe`, `dedupe-edges` and `export` load LevelDB (`plyvel`), which builds on macOS but fails on import — run them in the container; every other command runs natively.
 5. **Release** (`src/muckrake/release.py`) — `release-build` snapshots dataset runs into an immutable release; `release-publish` copies the working resolver and then swaps the release's statements into `MUCKRAKE_PUBLISHED_DATABASE_URL` (the read-only serving DB consumers query), which must differ from the working DB. Never `load` directly into the published DB.
 
+`crawl`, `release-build` and `release-publish` time their phases with `PhaseTimer` (`src/muckrake/timing.py`) and keep the timings in `stats_json`. Give a new expensive step its own `timer.phase(...)` and add it to README's "Measuring the pipeline" table; the `bench` example dataset (`examples/bench_dataset/`, size from `BENCH_COMPANIES`) generates a corpus to measure on.
+
 The CLI (`src/muckrake/cli.py`) also exposes manual entity CRUD — `add`, `get`, `search`, `update` — for the "documenting investigations" use case where users (or agents) build a graph one entity at a time.
 
 ### FollowTheMoney model bootstrap
