@@ -30,6 +30,9 @@ keeps the canonical IDs the published data uses. A person who judges against a
 cluster xref made judges against its canonical ID, so the default export also
 writes the automatic merges of every cluster a person's judgement touches.
 Suggestions are never exported.
+Once a project publishes canonical IDs (in page URLs, say), back up with `--all`:
+a restore from the default export keeps only the clusters a person touched, and
+xref gives the others new `NK-` IDs.
 Judgements by `muckrake/xref` and `muckrake/edge-dedupe` count as automatic;
 every other user, including `muckrake/manual` from `dedupe-manual`, is a person.
 
