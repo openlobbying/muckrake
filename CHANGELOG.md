@@ -6,6 +6,18 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `Dataset.audit_data(record, ignore=[...])` records an "unmapped source field"
+  completeness warning for every non-empty field a crawler left in a record after
+  popping the ones it mapped (dotted paths for nested records).
+  `Dataset.assert_hash(source, expected)` compares the SHA-256 of text, bytes, a
+  file or an lxml element (optionally its text only) with the hash of a reviewed
+  version, and records a "source changed" warning, or raises `SourceChanged` with
+  `raise_exc=True`. `muckrake.strict.content_hash` computes the hash. A new guide,
+  [docs/strict-crawling.md](docs/strict-crawling.md), describes how to use them
+  ([Crawler helpers: audit unmapped source fields, and detect source changes](https://github.com/openlobbying/muckrake/issues/109)).
+
 ### Fixed
 
 - `resolver-import` no longer merges across a decision. Each merge in the file

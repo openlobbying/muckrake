@@ -19,7 +19,7 @@ muckrake and a project together is in
 - [Installation](#installation)
 - [How it works](#how-it-works)
 - [Guides](#guides): [writing a crawler](#writing-a-crawler), [entity extraction](#entity-extraction-ner), [deduplication](#deduplication), [releases](#releases-and-publishing), [Postgres](#using-postgres)
-- Reference: [CLI](docs/cli.md), [environment variables](docs/env.md), [NER](src/muckrake/extract/ner/README.md), [dedupe review](src/muckrake/dedupe/README.md), [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md)
+- Reference: [CLI](docs/cli.md), [strict crawling](docs/strict-crawling.md), [environment variables](docs/env.md), [NER](src/muckrake/extract/ner/README.md), [dedupe review](src/muckrake/dedupe/README.md), [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md)
 
 ## Quickstart
 
@@ -144,6 +144,11 @@ the working database's `cache` table for `cache_days=N`) or `dataset.fetch_resou
 retries with backoff; set `MUCKRAKE_HTTP_MIN_INTERVAL` to rate-limit each host.
 
 A crawler should crash on data it can't interpret rather than emit a guess.
+[Strict crawling](docs/strict-crawling.md) describes how, and the helpers for it:
+`dataset.audit_data(record, ignore=[...])` warns about every field a crawler left
+unmapped in a record it popped fields from, and `dataset.assert_hash(source,
+expected)` warns (or raises) when a source the crawler was fitted to by hand no
+longer matches the hash of the version a maintainer reviewed.
 
 #### Units of work and `--retry-failed`
 
