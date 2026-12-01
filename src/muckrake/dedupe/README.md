@@ -7,7 +7,7 @@ that an application can show them together.
 muckrake uses the [`nomenklatura`](https://github.com/opensanctions/nomenklatura)
 resolver. `uv run muckrake xref` generates suggestions for pairs of records that
 may be the same entity and stores them in the `resolver` table in the working
-database. Before it writes new suggestions, `xref` removes its own open ones whose entities are no longer in the store, for example composites replaced by NER splits. Judgements and other users' suggestions are never removed, and if no packs are found nothing is removed. It builds its blocking index in `data/xref-index/` from empty each time. `uv run muckrake dedupe` opens nomenklatura's terminal UI for reviewing
+database. Before it writes new suggestions, `xref` removes its own open ones whose entities are no longer in the store, for example composites replaced by NER splits. Judgements and other users' suggestions are never removed, and if any dataset has no pack nothing is removed. It builds its blocking index in `data/xref-index/` from empty each time. `uv run muckrake dedupe` opens nomenklatura's terminal UI for reviewing
 them (match, no match, unsure or skip). `xref`, the `dedupe` TUI and
 `dedupe-edges` build a LevelDB store first, so they need `plyvel` (see the main
 README's installation notes). Set `MUCKRAKE_PROFILE_URL` to show a link to each
@@ -39,7 +39,8 @@ every other user, including `muckrake/manual` from `dedupe-manual`, is a person.
 Import never overrides a decision already in the database. A merge from the file
 is skipped if, with the merges here and the ones imported before it, it would
 join two entities kept apart here or in the file; each skipped merge is logged
-with that pair. A negative or unsure judgement is skipped if the pair is already
+with that pair. A merge is taken whole, so when one pair in it conflicts, none of
+its entities are joined, and a person may need to redo the parts that didn't. A negative or unsure judgement is skipped if the pair is already
 judged here. A pair with only a suggestion takes the exported judgement. The
 command reports what it imported, what it kept because it was judged here, and
 what it blocked.

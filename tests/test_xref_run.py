@@ -74,3 +74,21 @@ def test_a_person_judgement_against_an_xref_cluster_survives_a_restore(
     with open_resolver() as resolver:
         assert resolver.get_judgement("one-acme", "two-acme") == Judgement.POSITIVE
         assert resolver.get_judgement("one-zebra", "two-acme") == Judgement.NEGATIVE
+
+
+def test_nothing_is_pruned_when_a_dataset_has_no_pack(
+    two_datasets: tuple[str, str], make_dataset: Callable[..., Any]
+) -> None:
+    make_dataset(write_pack=False)
+    with open_resolver() as resolver:
+        resolver.suggest("gone-1", "gone-2", 0.9, user="muckrake/xref")
+
+    run_xref(threshold=0.9)
+
+    with open_resolver() as resolver:
+        open_pairs = {
+            frozenset((e.source.id, e.target.id))
+            for e in resolver.all_edges(include_suggestions=True)
+            if e.judgement == Judgement.NO_JUDGEMENT
+        }
+        assert frozenset(("gone-1", "gone-2")) in open_pairs

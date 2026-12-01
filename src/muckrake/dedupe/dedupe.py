@@ -10,43 +10,48 @@ from nomenklatura.xref import xref as nk_xref
 
 from muckrake.dataset import find_datasets, get_dataset_path, load_config
 from muckrake.db import ensure_resolver_schema, open_resolver
+from muckrake.dedupe.backup import XREF_USER
 from muckrake.extract.ner.materialize import iter_dataset_statements
 from muckrake.settings import DATA_PATH, PROFILE_URL, SQL_URI
 from muckrake.store import get_level_store
 
 log = logging.getLogger(__name__)
 
-XREF_USER = "muckrake/xref"
 
+def load_statements(store, dataset_names) -> set[str] | None:
+    """Load statements from pack files into a store.
 
-def load_statements(store, dataset_names) -> set[str]:
-    """Load statements from pack files into a store; returns the entity IDs loaded."""
+    Returns the entity IDs loaded, or None if any dataset has no pack, since the
+    IDs are then incomplete.
+    """
     log.info("Loading statements into store...")
-    entity_ids: set[str] = set()
+    entity_ids: set[str] | None = set()
     with store.writer() as writer:
         for ds_name in dataset_names:
             pack_path = get_dataset_path(ds_name) / "statements.pack.csv"
             if not pack_path.exists():
                 log.warning("No statements for %s: %s doesn't exist.", ds_name, pack_path)
+                entity_ids = None
                 continue
             for stmt in iter_dataset_statements(ds_name, pack_path):
                 writer.add_statement(stmt)
-                entity_ids.add(stmt.entity_id)
+                if entity_ids is not None:
+                    entity_ids.add(stmt.entity_id)
     return entity_ids
 
 
-def prune_stale_suggestions(resolver: Resolver, entity_ids: set[str]) -> int:
+def prune_stale_suggestions(resolver: Resolver, entity_ids: set[str] | None) -> int:
     """Soft-delete xref's suggestions whose source or target is no longer in the store.
 
     An ID is present if it's one of ``entity_ids`` or in a cluster with one,
     which covers every canonical ID a cluster has had. Only suggestions by
     ``muckrake/xref`` are pruned, so others' (an enricher's, against IDs from
-    no pack) are kept, and judged edges are never touched. With no entities at
-    all (no packs found, as when xref runs in the wrong folder) nothing is
-    pruned. Returns how many suggestions were removed.
+    no pack) are kept, and judged edges are never touched. With ``entity_ids``
+    None (a dataset had no pack) or empty (no packs found, as when xref runs in
+    the wrong folder), nothing is pruned. Returns how many suggestions were removed.
     """
     if not entity_ids:
-        log.warning("No entities loaded, so no suggestions are pruned.")
+        log.warning("Not every dataset's entities were loaded, so no suggestions are pruned.")
         return 0
     present = {
         node.id

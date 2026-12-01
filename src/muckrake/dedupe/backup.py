@@ -22,7 +22,8 @@ log = logging.getLogger(__name__)
 
 # Users that record judgements automatically. Every other user is a person
 # (including `muckrake/manual`, which `dedupe-manual` records for a person).
-AUTOMATIC_USERS = frozenset({"muckrake/xref", "muckrake/edge-dedupe"})
+XREF_USER = "muckrake/xref"
+AUTOMATIC_USERS = frozenset({XREF_USER, "muckrake/edge-dedupe"})
 
 
 class ImportResult(NamedTuple):

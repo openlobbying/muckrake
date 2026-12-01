@@ -450,7 +450,8 @@ def resolver_import(path):
         result = import_judgements(resolver, path)
     click.echo(
         f"Imported {result.imported} judgements; kept {result.kept} already judged here; "
-        f"blocked {result.blocked} that would merge entities kept apart (logged above)."
+        f"blocked {result.blocked}: merges that would join entities kept apart, or "
+        "judgements against a cluster that isn't here (each logged above)."
     )
 
 

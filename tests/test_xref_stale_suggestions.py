@@ -74,4 +74,6 @@ def test_nothing_is_pruned_when_no_entities_were_loaded(tmp_path: Path) -> None:
 
         # As when xref runs outside the project, with no packs found.
         assert prune_stale_suggestions(resolver, set()) == 0
+        # As when one dataset has no pack, so the IDs loaded are incomplete.
+        assert prune_stale_suggestions(resolver, None) == 0
         assert len(list(resolver.all_edges(include_suggestions=True))) == 1

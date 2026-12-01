@@ -22,16 +22,18 @@ version can change behaviour.
 - `resolver-import` imports a negative or unsure judgement against a canonical
   ID only if that cluster is here or comes with the import, so a judgement
   never points at a cluster that doesn't exist.
-- `resolver-import` counts merges it blocks apart from pairs already judged
-  here, and logs each with the pair that blocked it. `import_judgements`
+- `resolver-import` counts what it blocks (merges that would join entities kept
+  apart, and judgements against a cluster that isn't here) apart from pairs
+  already judged here, and logs each. `import_judgements`
   returns an `ImportResult` of `imported`, `kept` and `blocked`.
 - A suggestion that an import replaces is soft-deleted at the time of the
   import, not at the imported judgement's original time.
 - `xref` prunes only its own (`muckrake/xref`) suggestions, so another user's
   (an enricher's, against IDs from no pack) are kept. It keeps suggestions
-  against a cluster's older canonical IDs, and it prunes nothing when no packs
-  were found, as when it runs outside the project. It warns about each dataset
-  that has no pack.
+  against a cluster's older canonical IDs, and it prunes nothing unless every
+  dataset has a pack: one missing pack (or running outside the project, with
+  none found) would otherwise prune every suggestion involving that dataset. It
+  warns about each dataset that has no pack.
 - `xref` closes its LevelDB store when it finishes, so a second run in the same
   process can open it.
 
