@@ -54,7 +54,7 @@ Always prefer existing FollowTheMoney functions and schemata. We also rely heavi
 
 ## Crawlers
 
-Crawlers must crash loudly on uncertain data, never emit ambiguous or guessed information. In a crawler that wraps its work in `dataset.run_unit(...)`, that crash fails only the current unit: nothing from it is emitted, the run finishes `partial`, and `muckrake crawl <name> --retry-failed` re-runs it (see README "Units of work"). A known gap that isn't an error (a pagination cap, a missing linked file) must be recorded with `dataset.warn_incomplete(reason, **context)`, never only logged, so the run is marked `partial`.
+Crawlers must crash loudly on uncertain data, never emit ambiguous or guessed information. In a crawler that wraps its work in `dataset.run_unit(...)`, that crash fails only the current unit: nothing from it is emitted, the run finishes `partial`, and `muckrake crawl <name> --retry-failed` re-runs it (see README "Units of work"). A known gap that isn't an error (a pagination cap, a missing linked file) must be recorded with `dataset.warn_incomplete(reason, **context)`, never only logged, so the run is marked `partial`. Entities from `dataset.make` (`CrawlEntity`, `src/muckrake/entity.py`) do this themselves for values their property type rejects or that exceed its `max_length`; `add(..., strict=False)` is the opt-out for a crawler that uses a type as a filter.
 
 ## Environment
 
