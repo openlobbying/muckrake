@@ -223,6 +223,71 @@ and fails if any dataset has none, so name the datasets you want when some have
 never been crawled. Set `MUCKRAKE_PUBLISHED_DATABASE_URL` to a separate database
 before publishing.
 
+#### Release checks: assertions and references
+
+Before storing a release, `release-build` checks each dataset's statements against
+the `assertions:` block of its `config.yml`, in the shape of zavod's
+[data assertions](https://github.com/opensanctions/opensanctions/blob/9d55eace7e21cc3d2b7052fa16e25f339cc5f8ad/zavod/docs/metadata.md). A
+failed `min` fails the build, naming the dataset, the metric, and the expected and
+actual values; a failed `max` logs a warning. The block goes at the top level of
+`config.yml` (or inside its `dataset:` block); an unknown bound, metric, schema,
+property or country is an error, so a typo never switches a check off.
+
+```yaml
+assertions:
+  min:
+    entity_count: 8000             # all entities, of any schema
+    schema_entities:
+      Company: 4000                # entities of exactly this schema
+      Directorship: 3000
+    country_entities:
+      gb: 4000                     # entities with this country in any country-typed property
+    countries: 1                   # distinct countries
+    entities_with_prop:
+      Company:
+        registrationNumber: 3500   # Companies with the property set
+    property_fill_rate:
+      Company:
+        incorporationDate: 0.9     # share of Companies with it set, 0 to 1
+  max:
+    schema_entities:
+      Company: 10000
+```
+
+Set bounds from a healthy run you understand: a `min` about 80% of its value, a
+`max` about twice it. When a bound fails, explain the run before you move the bound.
+If the change is real, move it outward from the new value by the same rule;
+if you can't explain it, fix the crawler or the source access instead. Fill rates
+take a small margin rather than the 80%/2x rule. A fill rate for a schema the
+dataset doesn't emit at all is skipped (leave that to `schema_entities`). Unlike
+zavod, `entity_count`, `schema_entities` and the country metrics count every
+entity, not only `Thing`s, so relationships such as `Directorship` can be bounded.
+
+To build anyway, pass `--allow-failed-assertions <dataset>` (repeat it for more
+datasets). The manifest lists the override under `overrides`, with the `min`
+assertions it let through.
+
+`release-build` also checks every entity reference (an entity-typed property, such
+as `Ownership:asset`) against the whole release, using the working database's
+resolver, which `release-publish` copies: a reference to an ID merged into an
+entity in the release resolves. It warns about references that point at no entity
+in the release, and at entities outside the property's range (an `Ownership:asset`
+pointing at a `Person`, not an `Asset`). These don't fail the build.
+
+Each dataset's entry in the release manifest records its `entity_count`, its
+assertion results (`bound`, `metric`, the schema, property or country, `threshold`,
+`value` and `passed`) and its `references`: how many were checked, then the
+`dangling` and `out_of_range` ones, counted by property (as written in the pack,
+e.g. `Ownership:asset`) and target schema, with up to five `source -> target`
+examples each.
+
+The checks run in DuckDB over the release pack, in the build's temporary directory
+(set `TMPDIR` where `/tmp` is a small RAM disk), and spill to disk past DuckDB's
+memory limit. Without `NOMENKLATURA_DUCKDB_MEMORY` (MB) and
+`NOMENKLATURA_DUCKDB_THREADS`, DuckDB may use about 80% of RAM and a thread per
+core; export them in the shell, as `.env` is read too late for them
+([#119](https://github.com/openlobbying/muckrake/issues/119)).
+
 `load` is atomic: every dataset in it is cleared and reloaded in a single
 transaction, so a load that fails partway leaves the previously loaded statements
 in place. A dataset with no statements pack is skipped with a warning, and its

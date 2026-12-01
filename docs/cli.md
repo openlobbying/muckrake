@@ -251,9 +251,18 @@ Usage: muckrake release-build [OPTIONS] [DATASET_NAME]...
 
   Build an immutable release artifact from dataset runs.
 
+  Each dataset's statements are checked against the `assertions:` in its config, and
+  entity references are checked against the release. A failed `min` assertion fails the
+  build; failed `max` assertions and broken references are logged and recorded in the
+  release manifest.
+
 Options:
-  --notes TEXT  Optional release notes
-  --help        Show this message and exit.
+  --notes TEXT                    Optional release notes
+  --allow-failed-assertions DATASET
+                                  Build even if DATASET fails a `min` assertion; the
+                                  manifest records the override. Repeat for several
+                                  datasets.
+  --help                          Show this message and exit.
 ```
 
 ## `muckrake release-list`
