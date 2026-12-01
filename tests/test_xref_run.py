@@ -1,0 +1,76 @@
+"""run_xref end to end: needs LevelDB (plyvel), so it runs in CI, not on macOS."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from nomenklatura.judgement import Judgement
+from sqlalchemy import text
+
+pytest.importorskip("plyvel", exc_type=ImportError)
+
+from muckrake.db import ensure_resolver_schema, get_engine, open_resolver  # noqa: E402
+from muckrake.dedupe.backup import export_judgements, import_judgements  # noqa: E402
+from muckrake.dedupe.dedupe import run_xref  # noqa: E402
+from muckrake.settings import SQL_URI  # noqa: E402
+
+
+def _clear_resolver() -> None:
+    ensure_resolver_schema(SQL_URI)
+    with get_engine(SQL_URI).begin() as conn:
+        conn.execute(text("DELETE FROM resolver"))
+
+
+@pytest.fixture
+def two_datasets(make_dataset: Callable[..., Any]) -> tuple[str, str]:
+    _clear_resolver()
+    company = {"schema": "Company", "properties": {"name": ["Acme Widgets Ltd"]}}
+    other = {"schema": "Company", "properties": {"name": ["Zebra Logistics Ltd"]}}
+    first, _ = make_dataset([{**company, "id": "one-acme"}, {**other, "id": "one-zebra"}])
+    second, _ = make_dataset([{**company, "id": "two-acme"}])
+    yield first, second
+    _clear_resolver()
+
+
+def test_xref_auto_merges_above_the_threshold_and_prunes_its_own_stale_suggestions(
+    two_datasets: tuple[str, str],
+) -> None:
+    with open_resolver() as resolver:
+        resolver.suggest("gone-1", "gone-2", 0.9, user="muckrake/xref")
+        resolver.suggest("one-acme", "GB-COH-00000001", 0.8, user="muckrake/enrich")
+
+    run_xref(threshold=0.9)
+
+    with open_resolver() as resolver:
+        assert resolver.get_judgement("one-acme", "two-acme") == Judgement.POSITIVE
+        merges = {e.user for e in resolver.all_edges() if e.judgement == Judgement.POSITIVE}
+        assert merges == {"muckrake/xref"}
+        open_pairs = {
+            frozenset((e.source.id, e.target.id))
+            for e in resolver.all_edges(include_suggestions=True)
+            if e.judgement == Judgement.NO_JUDGEMENT
+        }
+        assert frozenset(("gone-1", "gone-2")) not in open_pairs
+        assert frozenset(("GB-COH-00000001", "one-acme")) in open_pairs
+
+
+def test_a_person_judgement_against_an_xref_cluster_survives_a_restore(
+    two_datasets: tuple[str, str], tmp_path: Path
+) -> None:
+    run_xref(threshold=0.9)
+    with open_resolver() as resolver:
+        cluster = resolver.get_canonical("one-acme")
+        resolver.decide("one-zebra", cluster, Judgement.NEGATIVE, user="warren")
+        export_judgements(resolver, tmp_path / "judgements.jsonl")
+
+    _clear_resolver()
+    with open_resolver() as resolver:
+        import_judgements(resolver, tmp_path / "judgements.jsonl")
+    run_xref(threshold=0.9)
+
+    with open_resolver() as resolver:
+        assert resolver.get_judgement("one-acme", "two-acme") == Judgement.POSITIVE
+        assert resolver.get_judgement("one-zebra", "two-acme") == Judgement.NEGATIVE
