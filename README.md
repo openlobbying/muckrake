@@ -95,7 +95,9 @@ Data moves through these stages:
    function, which emits FtM entities as statements. Each crawl records a row in
    `dataset_runs` and writes an immutable artifact under `MUCKRAKE_ARTIFACT_PATH`
    (default `data/artifacts/`); the latest successful or `partial` run is mirrored to
-   `data/datasets/<name>/statements.pack.csv`.
+   `data/datasets/<name>/statements.pack.csv`. The artifact store never overwrites
+   an artifact: if you reset the working database, start a new artifact
+   directory too, or the reused run IDs make crawls fail.
 2. **Extract** (`ner-extract`, `ner-review`, optional) splits text fields that
    name several entities at once into separate entity candidates for review.
 3. **Load** (`muckrake load`) reads the statement packs, applies approved
