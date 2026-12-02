@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -102,10 +104,33 @@ class LocalArtifactStore:
             size_bytes=path.stat().st_size,
         )
 
-    def put_file(self, source_path: Path, storage_key: str) -> StoredArtifact:
-        with source_path.open("rb") as source:
-            self._write_new(storage_key, lambda out: shutil.copyfileobj(source, out, COPY_CHUNK))
+    def put_file(self, source_path: Path, storage_key: str, move: bool = False) -> StoredArtifact:
+        """Copy a file in, or with ``move`` link it into place and remove the source.
+
+        A file from ``temp_dir()`` is on the store's filesystem, so a move writes
+        nothing again. Either way a taken key is refused: the link fails if the
+        target exists, where a rename would replace it.
+        """
+        if move:
+            target = self.new_path(storage_key)
+            try:
+                os.link(source_path, target)
+            except FileExistsError:
+                raise ArtifactExistsError(storage_key, target) from None
+            source_path.unlink()
+        else:
+            with source_path.open("rb") as source:
+                self._write_new(
+                    storage_key, lambda out: shutil.copyfileobj(source, out, COPY_CHUNK)
+                )
         return self.describe(storage_key)
+
+    def temp_dir(self, prefix: str) -> Path:
+        """A new temporary directory inside the store, for files that will be moved
+        in. The system's temporary directory may be a small RAM disk."""
+        parent = self.root / "tmp"
+        parent.mkdir(parents=True, exist_ok=True)
+        return Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
 
     def put_bytes(self, data: bytes, storage_key: str) -> StoredArtifact:
         self._write_new(storage_key, lambda out: out.write(data))

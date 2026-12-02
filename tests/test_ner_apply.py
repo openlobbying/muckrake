@@ -163,3 +163,24 @@ def test_the_same_relationship_from_two_entities_stays_one(make_dataset):
     employments = _employments(name)
     assert len(employments) == 1
     assert len(employments[0].get("employee")) == 1
+
+
+def test_approved_candidate_is_applied_in_a_release(make_dataset):
+    # With a replacement to apply, release-build rewrites the packs instead of
+    # copying them, the datasets without one included.
+    from test_release import _published_entities, _register_successful_run
+
+    from muckrake.release import run_release_build, run_release_publish
+
+    first, second = "Erin Marsh", "Frank Lowe"
+    composite = f"{first} and {second}"
+    split, split_pack = make_dataset([{"schema": "Person", "properties": {"name": [composite]}}])
+    other, other_pack = make_dataset([{"schema": "Company", "properties": {"name": ["Gale SRL"]}}])
+    _seed_candidate(split, first, second, approve=True)
+    _register_successful_run(split, split_pack)
+    _register_successful_run(other, other_pack)
+
+    run_release_publish(run_release_build([split, other]))
+
+    assert {e.caption for e in _published_entities(split)} == {first, second}
+    assert {e.caption for e in _published_entities(other)} == {"Gale SRL"}

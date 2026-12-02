@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import io
 import json
 import logging
 import shutil
-import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -294,29 +294,41 @@ def run_release_build(
     release = create_release(notes=notes)
     timer = PhaseTimer(f"release-build {release.id}")
     store = get_artifact_store()
-    temp_dir = Path(tempfile.mkdtemp(prefix=f"muckrake-release-{release.id}-"))
+    temp_dir = store.temp_dir(prefix=f"release-{release.id}-")
     temp_pack = temp_dir / "statements.pack.csv"
     storage_prefix = f"releases/{release.id}"
 
     try:
         candidates = load_approved_candidates()
-        with open(temp_pack, "w") as fh:
-            writer = PackStatementWriter(fh)
-            for dataset_name, run_id, pack_path in dataset_runs:
-                add_release_input(release.id, run_id, dataset_name)
-                with timer.phase("ner_plan"):
-                    replacements = plan_replacements(dataset_name, pack_path, candidates)
-                with timer.phase("write_pack"):
-                    for stmt in iter_transformed_statements(pack_path, dataset_name, replacements):
-                        writer.write(stmt)
-            writer.close()
+        plans = []
+        for dataset_name, run_id, pack_path in dataset_runs:
+            add_release_input(release.id, run_id, dataset_name)
+            with timer.phase("ner_plan"):
+                plans.append(plan_replacements(dataset_name, pack_path, candidates))
+        with timer.phase("write_pack"):
+            if any(plans):
+                with open(temp_pack, "w") as fh:
+                    writer = PackStatementWriter(fh)
+                    for (dataset_name, _, pack_path), replacements in zip(
+                        dataset_runs, plans, strict=True
+                    ):
+                        for stmt in iter_transformed_statements(
+                            pack_path, dataset_name, replacements
+                        ):
+                            writer.write(stmt)
+                    writer.close()
+            else:
+                # No statement changes, so the release pack is its inputs end to end.
+                _concatenate_packs([path for _, _, path in dataset_runs], temp_pack)
 
         with timer.phase("checks"):
             checks = run_checks(temp_pack, temp_dir, get_linker())
         results = _check_release(checks, assertions, allowed)
 
         with timer.phase("store_pack"):
-            stored_pack = store.put_file(temp_pack, f"{storage_prefix}/statements.pack.csv")
+            stored_pack = store.put_file(
+                temp_pack, f"{storage_prefix}/statements.pack.csv", move=True
+            )
         add_release_artifact(
             release.id,
             artifact_type="statements_pack",
@@ -389,6 +401,32 @@ def run_release_build(
 
     log.info("Release built: release_id=%s", release.id)
     return release.id
+
+
+def _concatenate_packs(paths: list[Path], target: Path) -> None:
+    """Write the packs at ``paths`` one after the other into ``target``, with one header.
+
+    Copying bytes skips parsing and re-serialising every statement. It keeps what
+    a rewrite would drop: repeats of a statement (``PackStatementWriter`` keeps
+    the last within a batch) and statements of unknown properties, which reading
+    the pack skips. Publishing deduplicates and reads the pack the same way, so
+    the published data is the same.
+    """
+    buffer = io.StringIO()
+    PackStatementWriter(buffer).close()
+    header = buffer.getvalue().encode("utf-8")
+    with target.open("wb") as out:
+        out.write(header)
+        for path in paths:
+            with path.open("rb") as fh:
+                if fh.readline() != header:
+                    raise ValueError(f"{path} isn't a statements pack with the expected header")
+                shutil.copyfileobj(fh, out, 16 * 1024 * 1024)
+                fh.seek(0, 2)
+                if fh.tell() > len(header):
+                    fh.seek(-1, 2)
+                    if fh.read(1) != b"\n":
+                        raise ValueError(f"{path} doesn't end with a newline: is it truncated?")
 
 
 def run_release_publish(release_id: int) -> None:
