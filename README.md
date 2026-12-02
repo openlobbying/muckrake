@@ -176,6 +176,17 @@ listed in the run's stats, and warnings raised inside a unit are carried over by
 `--retry-failed`. `release-build` logs every `partial` input and records what it's
 missing (failed units and warnings by reason) in the release manifest.
 
+Entities from `dataset.make` record two gaps of their own. A value its property
+type can't interpret (a date like `31.02.2020`, a malformed URL, an unknown
+country), which followthemoney drops without a word, is recorded as "value
+rejected by its type". A value longer than its type's `max_length` (65,000
+characters for text, 1,024 for strings), which a published database would refuse,
+is dropped and recorded as "value too long for its type". Fix the mapping, or cut
+the value yourself and record that. A crawler that deliberately uses a type as a
+filter (keeping only the words of a field that parse as email addresses, say)
+passes `strict=False` to `add` or `set`, and values the type rejects are then
+dropped silently; over-long values are still recorded.
+
 ### Entity extraction (NER)
 
 Source data often packs several entities into one field, such as a list of

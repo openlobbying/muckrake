@@ -23,6 +23,17 @@ version can change behaviour.
 
 ### Changed
 
+- Entities from `Dataset.make` are `CrawlEntity`s, which report the values they
+  drop instead of losing them silently. A value its property type rejects (a
+  date like `31.02.2020`, a malformed URL) is recorded with `warn_incomplete` as
+  "value rejected by its type", and a value longer than its type's `max_length`
+  is dropped and recorded as "value too long for its type", at crawl time rather
+  than as a failed publish. Either makes the run `partial`, so a crawler that
+  passed until now may finish `partial`. `add(..., strict=False)` and
+  `set(..., strict=False)` drop rejected values silently, for crawlers that use a
+  type as a filter
+  ([Log values that followthemoney's cleaning rejects](https://github.com/openlobbying/muckrake/issues/105)).
+
 - The artifact store refuses to write a storage key that already holds an
   artifact, even with the same content, and raises `ArtifactExistsError`
   (a `FileExistsError`). Artifacts were immutable only because keys come from
