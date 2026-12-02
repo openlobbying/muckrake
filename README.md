@@ -377,11 +377,12 @@ Publishing writes the release's statements in a single transaction, so readers
 keep seeing the previous release until it commits, and a failure leaves the
 previous statements in place. On Postgres, the release is loaded with `COPY` into
 a new statement table, indexed and given its own search view, then swapped in with
-renames, so readers only wait for the swap; a release of ~5M statements publishes
-in minutes. On SQLite, the published statements are cleared and rewritten row by
-row. One caveat: the resolver (deduplication decisions) is copied from the working
-database first, in its own transaction, so a publish that fails after that step
-leaves the previous statements with the current resolver.
+renames, so readers only wait for the swap; a release of 30M statements publishes
+in under 10 minutes (see [settings for large releases](#settings-for-large-releases)).
+On SQLite, the published statements are cleared and rewritten row by row. One
+caveat: the resolver (deduplication decisions) is copied from the working database
+first, in its own transaction, so a publish that fails after that step leaves the
+previous statements with the current resolver.
 
 ### Deleting old artifacts
 
@@ -428,7 +429,7 @@ FROM releases ORDER BY id DESC;
 |---|---|
 | `crawl` | `load_timestamps` (reading the previous run's `first_seen`), `crawler`, `record_artifacts` (hashing), `copy_output` |
 | `release-build` | `ner_plan`, `write_pack`, `checks` (assertions and references), `store_pack` |
-| `release-publish`, Postgres | `copy_resolver`, `copy` (parsing the pack and `COPY`), `insert` (deduplicating, sorting and indexing into the new table), `identifier_index`, `search_view`, `swap`, `commit` |
+| `release-publish`, Postgres | `copy_resolver`, `copy` (parsing the pack and `COPY`), `insert` (deduplicating and sorting into the new table), `indexes` (the primary key and nomenklatura's indexes, built after the rows are in), `identifier_index`, `search_view`, `analyze`, `swap`, `commit` |
 | `release-publish`, SQLite | `copy_resolver`, `write`, `search_view` |
 
 For a corpus of a chosen size without a project's data, the
@@ -466,3 +467,32 @@ The compose file also has a CLI runner with LevelDB built in:
 working directory, so `datasets/`, `data/` and `.env` come from the host) and uses
 the compose Postgres databases, so run the whole pipeline through it rather than
 mixing it with a native SQLite setup.
+
+#### Settings for large releases
+
+Postgres's default settings are enough for `release-publish`, which fills its new
+table before indexing it. A few settings save another 10–15% and, with
+`wal_level=minimal`, 12 GB of disk writes per 30M statements. Timings on a generated
+30M-statement corpus (12 cores, 11 GB of RAM, an SSD), from `scripts/bench.py`:
+
+| Settings | `release-publish` | WAL written |
+|---|---|---|
+| Postgres defaults | 545 s | 12 GB |
+| the settings below | 492 s | 12 GB |
+| the settings below and `wal_level=minimal` | 464 s | none |
+
+```
+shared_buffers=1GB                  # about a quarter of the RAM
+maintenance_work_mem=1GB            # index builds sort in memory
+work_mem=256MB                      # the insert's sort; less on a busy shared server
+max_wal_size=16GB                   # fewer checkpoints during the publish
+checkpoint_timeout=30min
+max_parallel_maintenance_workers=4  # parallel index builds
+```
+
+With `wal_level=minimal` and `max_wal_senders=0`, Postgres doesn't write a table
+that was created and filled in the same transaction to the WAL, and that is how
+`release-publish` builds its table. Use it only on a server without replication or
+WAL archiving (point-in-time recovery); `pg_dump` backups still work. In a compose
+file, pass the settings to the server as arguments:
+`command: ["postgres", "-c", "shared_buffers=1GB", ...]`.
