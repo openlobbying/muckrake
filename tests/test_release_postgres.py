@@ -6,6 +6,7 @@ provides one); the rest of the suite uses SQLite.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -159,6 +160,27 @@ def test_search_matches_through_the_trigram_operators(make_dataset, published_po
     assert names("Acme Widgts Ltd") == ["Acme Widgets Ltd"]  # trigram similarity
     assert names("idgets") == ["Acme Widgets Ltd"]  # substring
     assert names("nothing like it") == []
+
+
+def test_publish_times_each_postgres_phase(make_dataset, published_postgres):
+    name, pack_path = make_dataset([{"schema": "Company", "properties": {"name": ["ACME Ltd"]}}])
+    _register_successful_run(name, pack_path)
+    release_id = run_release_build([name])
+    run_release_publish(release_id)
+
+    release = release_module.get_release(release_id)
+    assert release is not None and release.stats_json is not None
+    phases = set(json.loads(release.stats_json)["timings"]["publish"])
+    assert phases == {
+        "copy_resolver",
+        "copy",
+        "insert",
+        "identifier_index",
+        "search_view",
+        "swap",
+        "commit",
+        "total",
+    }
 
 
 def test_init_database_widens_artifact_sizes(monkeypatch):

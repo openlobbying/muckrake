@@ -18,7 +18,7 @@ muckrake and a project together is in
 - [Quickstart](#quickstart)
 - [Installation](#installation)
 - [How it works](#how-it-works)
-- [Guides](#guides): [writing a crawler](#writing-a-crawler), [entity extraction](#entity-extraction-ner), [deduplication](#deduplication), [releases](#releases-and-publishing), [deleting old artifacts](#deleting-old-artifacts), [Postgres](#using-postgres)
+- [Guides](#guides): [writing a crawler](#writing-a-crawler), [entity extraction](#entity-extraction-ner), [deduplication](#deduplication), [releases](#releases-and-publishing), [deleting old artifacts](#deleting-old-artifacts), [Postgres](#using-postgres), [measuring the pipeline](#measuring-the-pipeline)
 - Reference: [CLI](docs/cli.md), [strict crawling](docs/strict-crawling.md), [environment variables](docs/env.md), [NER](src/muckrake/extract/ner/README.md), [dedupe review](src/muckrake/dedupe/README.md), [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md)
 
 ## Quickstart
@@ -407,6 +407,41 @@ and how much space that frees. It deletes only files recorded in the working
 database: the runs and releases stay there, with their artifacts marked
 deleted, so `load --run-id` and `release-publish` of a pruned one fail with "has
 no statements artifact".
+
+### Measuring the pipeline
+
+`crawl`, `release-build` and `release-publish` time each of their phases and log
+them with `-v` (`release-publish 3: insert took 20.1 s (0.0 s CPU)`). The CPU time
+is muckrake's own process, so a phase whose wall time is far above its CPU time
+was waiting on the database or the disk. The timings are kept too, under
+`timings` in `stats_json`: per crawl run in `dataset_runs`, and per release in
+`releases`, under `build` and `publish` (`built_at` records when the build
+finished). On Postgres, for example:
+
+```sql
+SELECT id, built_at, published_at,
+       stats_json::json -> 'timings' -> 'publish' -> 'insert' ->> 'seconds' AS insert_s
+FROM releases ORDER BY id DESC;
+```
+
+| Step | Phases |
+|---|---|
+| `crawl` | `load_timestamps` (reading the previous run's `first_seen`), `crawler`, `record_artifacts` (hashing), `copy_output` |
+| `release-build` | `ner_plan`, `write_pack`, `checks` (assertions and references), `store_pack` |
+| `release-publish`, Postgres | `copy_resolver`, `copy` (parsing the pack and `COPY`), `insert` (deduplicating, sorting and indexing into the new table), `identifier_index`, `search_view`, `swap`, `commit` |
+| `release-publish`, SQLite | `copy_resolver`, `write`, `search_view` |
+
+For a corpus of a chosen size without a project's data, the
+[`bench` example dataset](examples/bench_dataset/crawler.py) generates one, the
+same on every run. Its size is set by `BENCH_COMPANIES` (about 34 statements a
+company):
+
+```bash
+export MUCKRAKE_DATASET_PATHS=examples
+BENCH_COMPANIES=300000 uv run muckrake -v crawl bench   # about 10M statements
+uv run muckrake -v release-build bench
+uv run muckrake -v release-publish <release-id>
+```
 
 ### Using Postgres
 

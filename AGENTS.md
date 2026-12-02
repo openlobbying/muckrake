@@ -40,6 +40,8 @@ Pipeline stages, in order, with on-disk/DB handoffs between them:
 5. **Release** (`src/muckrake/release.py`) — `release-build` snapshots dataset runs into an immutable release, after checking each dataset's `assertions:` and every entity reference in DuckDB (`src/muckrake/checks.py`; a failed `min` fails the build); `release-publish` copies the working resolver and then swaps the release's statements into `MUCKRAKE_PUBLISHED_DATABASE_URL` (the read-only serving DB consumers query), which must differ from the working DB. Never `load` directly into the published DB.
 6. **Prune** (`src/muckrake/prune.py`) — `artifact-prune` deletes the artifacts of runs and releases nothing needs (a kept release's inputs, each dataset's latest successful run, first_seen source and latest crawl, and runs still `running` are always kept), dry run unless `--yes`. Rows stay, with `deleted_at` set on their artifact rows, and the run/release readers skip deleted artifacts.
 
+`crawl`, `release-build` and `release-publish` time their phases with `PhaseTimer` (`src/muckrake/timing.py`) and keep the timings in `stats_json`. Give a new expensive step its own `timer.phase(...)` and add it to README's "Measuring the pipeline" table; the `bench` example dataset (`examples/bench_dataset/`, size from `BENCH_COMPANIES`) generates a corpus to measure on.
+
 The CLI (`src/muckrake/cli.py`) also exposes manual entity CRUD — `add`, `get`, `search`, `update` — for the "documenting investigations" use case where users (or agents) build a graph one entity at a time.
 
 ### FollowTheMoney model bootstrap

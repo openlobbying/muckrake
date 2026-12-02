@@ -137,8 +137,12 @@ def get_releases_table(metadata: MetaData | None = None) -> Table:
         Column("notes", Text(), nullable=True),
         Column("error_message", Text(), nullable=True),
         Column("created_at", String(), nullable=False),
+        # When release-build finished; finished_at moves on with each later status.
+        Column("built_at", String(), nullable=True),
         Column("finished_at", String(), nullable=True),
         Column("published_at", String(), nullable=True),
+        # Phase timings of release-build and release-publish (see timing.py).
+        Column("stats_json", Text(), nullable=True),
         extend_existing=True,
     )
 
@@ -331,6 +335,7 @@ def init_database(uri: str = SQL_URI) -> Engine:
         ensure_observations_schema(conn)
     _ensure_artifact_sizes(engine, [dataset_run_artifacts, release_artifacts])
     _ensure_ner_candidates_review_columns(engine)
+    _ensure_release_columns(engine)
     _ensure_ner_candidates_constraints(engine)
     _ensure_dataset_run_constraints(engine)
     _ensure_release_constraints(engine)
@@ -476,6 +481,15 @@ def _ensure_ner_candidates_review_columns(engine: Engine) -> None:
         if name not in columns:
             with engine.begin() as conn:
                 conn.execute(text(f"ALTER TABLE ner_candidates ADD COLUMN {name} {sql_type}"))
+
+
+def _ensure_release_columns(engine: Engine) -> None:
+    """Add the build time and stats columns to ``releases`` tables made before them."""
+    columns = {c["name"] for c in inspect(engine).get_columns("releases")}
+    for name, sql_type in {"built_at": "VARCHAR", "stats_json": "TEXT"}.items():
+        if name not in columns:
+            with engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE releases ADD COLUMN {name} {sql_type}"))
 
 
 def _ensure_ner_candidates_constraints(engine: Engine) -> None:

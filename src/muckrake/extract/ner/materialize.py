@@ -251,15 +251,20 @@ def iter_transformed_statements(
                     )
 
 
-def iter_dataset_statements(dataset_name: str, pack_path: Path) -> Iterator[Statement]:
-    candidates = load_approved_candidates()
+def plan_replacements(
+    dataset_name: str, pack_path: Path, candidates: dict[tuple[str, str], dict]
+) -> dict[str, list[tuple[str, str, dict[str, list[str]]]]]:
+    """The approved NER replacements that apply to a dataset's pack."""
     replacements = build_replacement_plan(pack_path, candidates)
-
     if replacements:
         log.info(
             "Applying NER replacements for %s entities in %s",
             len(replacements),
             dataset_name,
         )
+    return replacements
 
+
+def iter_dataset_statements(dataset_name: str, pack_path: Path) -> Iterator[Statement]:
+    replacements = plan_replacements(dataset_name, pack_path, load_approved_candidates())
     yield from iter_transformed_statements(pack_path, dataset_name, replacements)

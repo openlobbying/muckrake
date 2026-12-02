@@ -39,7 +39,11 @@ from muckrake.db import (
     init_published_database,
     is_postgres_uri,
 )
-from muckrake.extract.ner.materialize import iter_dataset_statements
+from muckrake.extract.ner.materialize import (
+    iter_transformed_statements,
+    load_approved_candidates,
+    plan_replacements,
+)
 from muckrake.runs import (
     detect_code_version,
     get_dataset_run_artifact,
@@ -49,6 +53,7 @@ from muckrake.runs import (
 from muckrake.search import refresh_search_index
 from muckrake.settings import PUBLISHED_SQL_URI, SQL_URI
 from muckrake.store import get_sql_store
+from muckrake.timing import PhaseTimer
 
 log = logging.getLogger(__name__)
 
@@ -62,8 +67,10 @@ class Release:
     notes: str | None
     error_message: str | None
     created_at: str
+    built_at: str | None
     finished_at: str | None
     published_at: str | None
+    stats_json: str | None
 
 
 def create_release(
@@ -99,17 +106,31 @@ def update_release(
     status: str,
     error_message: str | None = None,
     published: bool = False,
+    timings: dict[str, Any] | None = None,
 ) -> None:
+    """Set a release's status. ``timings`` maps a step (``build``, ``publish``) to its
+    phase timings, kept under ``timings`` in ``stats_json``; a step run again replaces
+    its earlier timings."""
     engine = init_database()
     table = get_releases_table()
+    now = utc_now_iso()
     values: dict[str, Any] = {
         "status": status,
         "error_message": error_message,
-        "finished_at": utc_now_iso(),
+        "finished_at": now,
     }
+    if status == "built":
+        values["built_at"] = now
     if published:
-        values["published_at"] = utc_now_iso()
+        values["published_at"] = now
     with engine.begin() as conn:
+        if timings:
+            current = conn.execute(
+                select(table.c.stats_json).where(table.c.id == release_id)
+            ).scalar_one()
+            stats = json.loads(current or "{}")
+            stats.setdefault("timings", {}).update(timings)
+            values["stats_json"] = json.dumps(stats, sort_keys=True)
         conn.execute(update(table).where(table.c.id == release_id).values(**values))
         if published:
             conn.execute(
@@ -270,24 +291,31 @@ def run_release_build(
             )
 
     release = create_release(notes=notes)
+    timer = PhaseTimer(f"release-build {release.id}")
     store = get_artifact_store()
     temp_dir = Path(tempfile.mkdtemp(prefix=f"muckrake-release-{release.id}-"))
     temp_pack = temp_dir / "statements.pack.csv"
     storage_prefix = f"releases/{release.id}"
 
     try:
+        candidates = load_approved_candidates()
         with open(temp_pack, "w") as fh:
             writer = PackStatementWriter(fh)
             for dataset_name, run_id, pack_path in dataset_runs:
                 add_release_input(release.id, run_id, dataset_name)
-                for stmt in iter_dataset_statements(dataset_name, pack_path):
-                    writer.write(stmt)
+                with timer.phase("ner_plan"):
+                    replacements = plan_replacements(dataset_name, pack_path, candidates)
+                with timer.phase("write_pack"):
+                    for stmt in iter_transformed_statements(pack_path, dataset_name, replacements):
+                        writer.write(stmt)
             writer.close()
 
-        checks = run_checks(temp_pack, temp_dir, get_linker())
+        with timer.phase("checks"):
+            checks = run_checks(temp_pack, temp_dir, get_linker())
         results = _check_release(checks, assertions, allowed)
 
-        stored_pack = store.put_file(temp_pack, f"{storage_prefix}/statements.pack.csv")
+        with timer.phase("store_pack"):
+            stored_pack = store.put_file(temp_pack, f"{storage_prefix}/statements.pack.csv")
         add_release_artifact(
             release.id,
             artifact_type="statements_pack",
@@ -346,9 +374,14 @@ def run_release_build(
             sha256=stored_manifest.sha256,
             size_bytes=stored_manifest.size_bytes,
         )
-        update_release(release.id, status="built")
+        update_release(release.id, status="built", timings={"build": timer.stats()})
     except Exception as exc:
-        update_release(release.id, status="failed", error_message=str(exc))
+        update_release(
+            release.id,
+            status="failed",
+            error_message=str(exc),
+            timings={"build": timer.stats()},
+        )
         raise
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
@@ -376,37 +409,51 @@ def run_release_publish(release_id: int) -> None:
     dataset_names = [str(item["dataset_name"]) for item in release_inputs]
     pack_path = get_artifact_store().resolve_path(str(artifact["storage_key"]))
 
+    timer = PhaseTimer(f"release-publish {release_id}")
     try:
-        _copy_resolver_state()
-        _load_release_into_published_db(dataset_names, pack_path)
-        update_release(release_id, status="published", published=True)
+        with timer.phase("copy_resolver"):
+            _copy_resolver_state()
+        _load_release_into_published_db(dataset_names, pack_path, timer)
+        update_release(
+            release_id, status="published", published=True, timings={"publish": timer.stats()}
+        )
     except Exception as exc:
-        update_release(release_id, status="failed", error_message=str(exc))
+        update_release(
+            release_id,
+            status="failed",
+            error_message=str(exc),
+            timings={"publish": timer.stats()},
+        )
         raise
 
     log.info("Release published: release_id=%s", release_id)
 
 
-def _load_release_into_published_db(dataset_names: list[str], pack_path: Path) -> None:
+def _load_release_into_published_db(
+    dataset_names: list[str], pack_path: Path, timer: PhaseTimer
+) -> None:
     engine = init_published_database(PUBLISHED_SQL_URI)
     store = get_sql_store(dataset_names, uri=PUBLISHED_SQL_URI)
 
     if is_postgres_uri(PUBLISHED_SQL_URI):
-        _swap_in_release_postgres(engine, store.linker, pack_path)
+        _swap_in_release_postgres(engine, store.linker, pack_path, timer)
         return
 
     # Clear and rewrite in one transaction, so readers keep seeing the previous
     # release until this one commits, and a failure leaves it in place.
-    with store.writer() as writer:
+    with timer.phase("write"), store.writer() as writer:
         writer.replace()
         with pack_path.open("rb") as fh:
             for stmt in read_pack_statements(fh):
                 writer.add_statement(stmt)
 
-    refresh_search_index(PUBLISHED_SQL_URI)
+    with timer.phase("search_view"):
+        refresh_search_index(PUBLISHED_SQL_URI)
 
 
-def _swap_in_release_postgres(engine: Engine, linker: Linker[Any], pack_path: Path) -> None:
+def _swap_in_release_postgres(
+    engine: Engine, linker: Linker[Any], pack_path: Path, timer: PhaseTimer
+) -> None:
     """Build the release in new tables and swap them in, in one transaction.
 
     The pack is streamed with COPY into a temporary table, deduplicated into
@@ -420,6 +467,9 @@ def _swap_in_release_postgres(engine: Engine, linker: Linker[Any], pack_path: Pa
     a few pages of the table. In ``id`` order (a hash) they would be spread over
     all of it, and reading one entity from a large release would take a disk
     read per statement.
+
+    The transaction is committed explicitly, so ``timer`` can time the commit
+    (flushing and syncing what the build wrote) apart from the build itself.
     """
     columns = [column.name for column in make_statement_table(MetaData()).columns]
     column_sql = ", ".join(f'"{name}"' for name in columns)
@@ -429,13 +479,17 @@ def _swap_in_release_postgres(engine: Engine, linker: Linker[Any], pack_path: Pa
         else f'"{name}"'
         for name in columns
     )
-    with engine.begin() as conn:
+    # Leaving the block without the commit below rolls the transaction back.
+    with engine.connect() as conn:
         conn.execute(text("SET LOCAL statement_timeout = 0"))
         conn.execute(
             text("CREATE TEMP TABLE statement_load (seq bigint, LIKE statement) ON COMMIT DROP")
         )
         driver = cast(psycopg.Connection[Any], conn.connection.driver_connection)
+        # Parsing the pack in Python and COPYing it in run together: this phase's
+        # CPU time is the Python side, the rest of its wall time is Postgres.
         with (
+            timer.phase("copy"),
             driver.cursor() as cursor,
             cursor.copy(f"COPY statement_load (seq, {column_sql}) FROM STDIN") as copy,
             pack_path.open("rb") as fh,
@@ -447,25 +501,31 @@ def _swap_in_release_postgres(engine: Engine, linker: Linker[Any], pack_path: Pa
                 row = stmt.to_db_row()
                 copy.write_row([seq, *(row[name] for name in columns)])
 
-        make_statement_table(MetaData(), name="statement_new").create(conn)
-        conn.execute(
-            text(
-                f"INSERT INTO statement_new ({column_sql}) "
-                f"SELECT {column_sql} FROM ("
-                f"SELECT DISTINCT ON (id) {select_sql} FROM statement_load "
-                "ORDER BY id, seq DESC) AS latest "
-                "ORDER BY canonical_id, entity_id, id"
+        with timer.phase("insert"):
+            make_statement_table(MetaData(), name="statement_new").create(conn)
+            conn.execute(
+                text(
+                    f"INSERT INTO statement_new ({column_sql}) "
+                    f"SELECT {column_sql} FROM ("
+                    f"SELECT DISTINCT ON (id) {select_sql} FROM statement_load "
+                    "ORDER BY id, seq DESC) AS latest "
+                    "ORDER BY canonical_id, entity_id, id"
+                )
             )
-        )
-        create_identifier_index(conn, table="statement_new")
-        create_search_view(conn, view="entity_search_new", table="statement_new")
+        with timer.phase("identifier_index"):
+            create_identifier_index(conn, table="statement_new")
+        with timer.phase("search_view"):
+            create_search_view(conn, view="entity_search_new", table="statement_new")
 
-        conn.execute(text("DROP MATERIALIZED VIEW IF EXISTS entity_search"))
-        conn.execute(text("DROP TABLE statement"))
-        conn.execute(text("ALTER TABLE statement_new RENAME TO statement"))
-        conn.execute(text("ALTER MATERIALIZED VIEW entity_search_new RENAME TO entity_search"))
-        _rename_indexes(conn, "statement", "statement_new", "statement")
-        _rename_indexes(conn, "entity_search", "entity_search_new", "entity_search")
+        with timer.phase("swap"):
+            conn.execute(text("DROP MATERIALIZED VIEW IF EXISTS entity_search"))
+            conn.execute(text("DROP TABLE statement"))
+            conn.execute(text("ALTER TABLE statement_new RENAME TO statement"))
+            conn.execute(text("ALTER MATERIALIZED VIEW entity_search_new RENAME TO entity_search"))
+            _rename_indexes(conn, "statement", "statement_new", "statement")
+            _rename_indexes(conn, "entity_search", "entity_search_new", "entity_search")
+        with timer.phase("commit"):
+            conn.commit()
 
 
 def _rename_indexes(conn: Connection, relation: str, old: str, new: str) -> None:
