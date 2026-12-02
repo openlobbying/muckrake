@@ -323,3 +323,11 @@ def test_run_checks_finds_the_common_schema_of_three_or_more(tmp_path):
             "examples": ["own-2 -> both"],
         }
     ]
+
+
+def test_an_assertion_names_a_large_threshold_in_full():
+    assertion = Assertion("min", "entity_count", 1234567)
+    assert assertion.describe() == "entity_count >= 1234567"
+    assert Assertion("min", "property_fill_rate", 0.9, "Company", "name").describe() == (
+        "property_fill_rate[Company.name] >= 0.9"
+    )

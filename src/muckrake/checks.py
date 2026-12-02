@@ -87,7 +87,7 @@ class Assertion:
     def describe(self) -> str:
         subject = f"[{self.subject}]" if self.subject else ""
         op = ">=" if self.bound == "min" else "<="
-        return f"{self.metric}{subject} {op} {self.threshold:g}"
+        return f"{self.metric}{subject} {op} {self.threshold}"
 
 
 def load_assertions(config_path: Path) -> list[Assertion]:
