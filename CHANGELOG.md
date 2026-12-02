@@ -80,8 +80,9 @@ its fixes reach PyPI in this release.
 - `release-build` writes the release pack in a temporary directory inside the artifact
   store and moves it into place, instead of writing it to the system's temporary directory
   (which may be a small RAM disk) and copying it (#80).
-- `load` on Postgres runs `VACUUM (ANALYZE)` on the statement table after reloading, so
-  the space of the rows it replaced is reused and xref and dedupe get fresh statistics.
+- `load` on Postgres runs `ANALYZE` on the statement table after reloading, so xref and
+  dedupe plan their queries on fresh statistics. Autovacuum reclaims the rows a reload
+  replaced.
 - `release-publish` on Postgres fills the new `statement` table before it has a primary
   key or indexes and builds them afterwards, and deduplicates and orders the rows in one
   sort instead of two. On a generated 30M-statement corpus with Postgres's default

@@ -259,7 +259,7 @@ def test_init_database_widens_artifact_sizes(monkeypatch):
     assert types == {"release_artifacts": "bigint", "dataset_run_artifacts": "bigint"}
 
 
-def test_load_vacuums_and_analyses_on_postgres(make_dataset, published_postgres, monkeypatch):
+def test_load_analyses_on_postgres(make_dataset, published_postgres, monkeypatch):
     import muckrake.load as load_module
     from muckrake.store import get_sql_store as real_get_sql_store
 
@@ -273,8 +273,9 @@ def test_load_vacuums_and_analyses_on_postgres(make_dataset, published_postgres,
     load_module.run_load(name)
     load_module.run_load(name)
 
-    [(live, dead, vacuumed)] = _query(
-        "SELECT n_live_tup, n_dead_tup, last_vacuum IS NOT NULL FROM pg_stat_user_tables "
-        "WHERE relname = 'statement'"
+    # Analysed, not vacuumed: autovacuum reclaims the rows the reload replaced.
+    [(live, analysed, vacuumed)] = _query(
+        "SELECT n_live_tup, last_analyze IS NOT NULL, last_vacuum IS NOT NULL "
+        "FROM pg_stat_user_tables WHERE relname = 'statement'"
     )
-    assert (live, dead, vacuumed) == (2, 0, True)
+    assert (live, analysed, vacuumed) == (2, True, False)
