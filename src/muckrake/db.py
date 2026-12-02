@@ -8,7 +8,18 @@ from typing import Any, cast
 from nomenklatura.db import Session, get_engine, get_metadata, make_session, make_statement_table
 from nomenklatura.resolver import Identifier, Linker, Resolver
 from org_id import is_org_id
-from sqlalchemy import BigInteger, Column, Integer, MetaData, String, Table, Text, inspect, text
+from sqlalchemy import (
+    BigInteger,
+    Column,
+    DateTime,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    Text,
+    inspect,
+    text,
+)
 from sqlalchemy.engine import Connection, Engine
 
 from muckrake.settings import PUBLISHED_SQL_URI, SQL_URI
@@ -198,6 +209,32 @@ def get_release_artifacts_table(metadata: MetaData | None = None) -> Table:
     )
 
 
+def get_observations_table(metadata: MetaData | None = None) -> Table:
+    """When each source record (``key``) of a dataset was seen with each content.
+
+    A row is one stretch of time over which a record kept the same ``checksum`` (``""``
+    for observations of the key alone), so content that changes A -> B -> A has two A
+    rows. The row with ``key = ""`` marks the dataset's baseline, its first observation.
+    See ``muckrake.observations``.
+    """
+    metadata = _resolved_metadata(metadata)
+    return Table(
+        "observations",
+        metadata,
+        Column("dataset", String(), primary_key=True),
+        Column("key", String(), primary_key=True),
+        Column("checksum", String(), primary_key=True),
+        Column("first_seen", DateTime(), primary_key=True),
+        Column("last_seen", DateTime(), nullable=False),
+        extend_existing=True,
+    )
+
+
+def ensure_observations_schema(conn: Connection) -> None:
+    """Create the observations table if it's missing, e.g. in a database made before it."""
+    get_observations_table(MetaData()).create(bind=conn, checkfirst=True)
+
+
 @contextmanager
 def open_resolver(uri: str = SQL_URI) -> Generator[Resolver]:
     """Open the resolver backed by the working database, loaded into memory.
@@ -290,6 +327,8 @@ def init_database(uri: str = SQL_URI) -> Engine:
             continue
         table.create(bind=engine, checkfirst=True)
     _add_missing_indexes(engine, statement_table)
+    with engine.begin() as conn:
+        ensure_observations_schema(conn)
     _ensure_artifact_sizes(engine, [dataset_run_artifacts, release_artifacts])
     _ensure_ner_candidates_review_columns(engine)
     _ensure_ner_candidates_constraints(engine)

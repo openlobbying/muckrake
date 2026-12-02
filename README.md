@@ -192,6 +192,67 @@ filter (keeping only the words of a field that parse as email addresses, say)
 passes `strict=False` to `add` or `set`, and values the type rejects are then
 dropped silently; over-long values are still recorded.
 
+#### Dating records with observations
+
+A statement's `first_seen` is the first crawl that emitted it, keyed on its
+statement ID: it resets when an entity's ID recipe or a value's cleaning changes,
+and a record already in the source before the first crawl gets that crawl's date
+as if it were new. For sources that publish no dates (a list that drops entries
+silently, a register that never says when an officer changed), date records by
+the source's own record ID instead:
+
+- `dataset.observe_item(key)` returns when the record `key` was first seen;
+- `dataset.observe_content(key, checksum)` returns when it was first seen with its
+  current content. Compute `checksum` the same way on every run (e.g. a SHA-1 of
+  the record's fields), or every record looks changed.
+
+```python
+import hashlib
+
+
+def crawl(dataset):
+    for row in fetch_ban_list(dataset):  # a list that never says when it changed
+        company = dataset.make("Company")
+        company.id = dataset.make_id(row["company"])
+        company.add("name", row["company"])
+        ban = dataset.make("Sanction")
+        ban.id = dataset.make_id("ban", row["number"])
+        ban.add("entity", company)
+        ban.add("reason", row["reason"])
+        listed = dataset.observe_item(row["number"])
+        if listed is not None:
+            ban.add("listingDate", listed.date())
+        checksum = hashlib.sha1(repr(sorted(row.items())).encode()).hexdigest()
+        changed = dataset.observe_content(row["number"], checksum)
+        if changed is not None:
+            ban.add("modifiedAt", changed.date())
+        dataset.emit(company)
+        dataset.emit(ban)
+```
+
+Both return a naive UTC `datetime`, the crawl's run time when the record (or its
+content) is new. The dataset's first observation sets its baseline: a record seen
+then was already there before we looked, so they return `None` (unknown), never
+the baseline's date. Content that changes A → B → A dates from the second A.
+`key` is the source's ID, never the FtM entity ID. Observations live in the
+working database's `observations` table, so `crawl --clear` keeps them.
+
+Pass `seen=` to replay archived snapshots (Wayback captures, old register files)
+at their own dates, oldest first: the baseline is then the earliest snapshot. A
+crawler can replay its whole archive on every run, as replaying history already
+recorded changes nothing and returns the same dates. An observation that
+contradicts the record (older than the baseline, or another content at a time
+already recorded) raises; to add history older than what's recorded, delete the
+dataset's rows (`DELETE FROM observations WHERE dataset = '<name>'`) and replay it
+all.
+
+Observations made in a unit that fails are dropped, like its statements, so
+`--retry-failed` observes them when it re-runs the unit. Those from completed
+units are kept even if the crawl later crashes, as the pack keeps them for
+`--retry-failed`; they're committed when the crawl ends, so a killed crawl keeps
+none. If the dataset's very first run has failed units, the baseline misses their
+records, and the retry dates them as new.
+
 ### Entity extraction (NER)
 
 Source data often packs several entities into one field, such as a list of
