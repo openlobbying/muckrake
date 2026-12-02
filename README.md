@@ -18,7 +18,7 @@ muckrake and a project together is in
 - [Quickstart](#quickstart)
 - [Installation](#installation)
 - [How it works](#how-it-works)
-- [Guides](#guides): [writing a crawler](#writing-a-crawler), [entity extraction](#entity-extraction-ner), [deduplication](#deduplication), [releases](#releases-and-publishing), [Postgres](#using-postgres)
+- [Guides](#guides): [writing a crawler](#writing-a-crawler), [entity extraction](#entity-extraction-ner), [deduplication](#deduplication), [releases](#releases-and-publishing), [deleting old artifacts](#deleting-old-artifacts), [Postgres](#using-postgres)
 - Reference: [CLI](docs/cli.md), [environment variables](docs/env.md), [NER](src/muckrake/extract/ner/README.md), [dedupe review](src/muckrake/dedupe/README.md), [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md)
 
 ## Quickstart
@@ -95,7 +95,9 @@ Data moves through these stages:
    function, which emits FtM entities as statements. Each crawl records a row in
    `dataset_runs` and writes an immutable artifact under `MUCKRAKE_ARTIFACT_PATH`
    (default `data/artifacts/`); the latest successful or `partial` run is mirrored to
-   `data/datasets/<name>/statements.pack.csv`.
+   `data/datasets/<name>/statements.pack.csv`. The artifact store never overwrites
+   an artifact: if you reset the working database, start a new artifact
+   directory too, or the reused run IDs make crawls fail.
 2. **Extract** (`ner-extract`, `ner-review`, optional) splits text fields that
    name several entities at once into separate entity candidates for review.
 3. **Load** (`muckrake load`) reads the statement packs, applies approved
@@ -249,6 +251,31 @@ in minutes. On SQLite, the published statements are cleared and rewritten row by
 row. One caveat: the resolver (deduplication decisions) is copied from the working
 database first, in its own transaction, so a publish that fails after that step
 leaves the previous statements with the current resolver.
+
+### Deleting old artifacts
+
+Every crawl keeps its statements pack, unit ledger and manifest under
+`MUCKRAKE_ARTIFACT_PATH`, and every release another pack, so the directory grows
+with each run. `artifact-prune` deletes the artifacts nothing needs any more:
+
+```bash
+uv run muckrake artifact-prune                    # list what it would delete
+uv run muckrake artifact-prune --yes              # delete it
+uv run muckrake -v artifact-prune --keep-runs 1   # and log why each run is kept
+```
+
+It keeps the published release, any release still building and the
+`--keep-releases` latest built ones (default 2), and every run those releases
+were built from. Of each dataset it keeps the `--keep-runs` latest runs
+(default 3), and, whatever their age, the latest successful or `partial` run
+(what `release-build` takes), the run the next crawl reads `first_seen` dates
+from, the latest crawl (for `--retry-failed`) and any run still marked
+`running`. muckrake can't tell a running crawl from one that was killed, so it
+lists those for you to check. Without `--yes` it only lists what it would delete
+and how much space that frees. It deletes only files recorded in the working
+database: the runs and releases stay there, with their artifacts marked
+deleted, so `load --run-id` and `release-publish` of a pruned one fail with "has
+no statements artifact".
 
 ### Using Postgres
 

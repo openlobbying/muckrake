@@ -6,6 +6,21 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `artifact-prune` deletes the artifacts (packs, unit ledgers, manifests) of
+  dataset runs and releases that nothing needs any more. It only lists them,
+  with the space they take, unless given `--yes`. It keeps the published
+  release, releases still building, the `--keep-releases` latest built ones
+  (default 2) and every run they were built from. Of each dataset it keeps the
+  `--keep-runs` latest runs (default 3), the latest successful or `partial`
+  run, the run the next crawl takes `first_seen` dates from, the latest crawl
+  (for `--retry-failed`) and runs still marked `running`. Runs and releases stay
+  in the database. `dataset_run_artifacts` and `release_artifacts` gain a
+  `deleted_at` column (added to existing databases on start-up), and the readers
+  of run and release artifacts skip deleted ones
+  ([Artifact retention and compression](https://github.com/openlobbying/muckrake/issues/93)).
+
 ### Changed
 
 - Entities from `Dataset.make` are `CrawlEntity`s, which report the values they
@@ -18,6 +33,25 @@ version can change behaviour.
   `set(..., strict=False)` drop rejected values silently, for crawlers that use a
   type as a filter
   ([Log values that followthemoney's cleaning rejects](https://github.com/openlobbying/muckrake/issues/105)).
+
+- The artifact store refuses to write a storage key that already holds an
+  artifact, even with the same content, and raises `ArtifactExistsError`
+  (a `FileExistsError`). Artifacts were immutable only because keys come from
+  fresh run and release IDs, so a reused ID silently overwrote another run's or
+  release's pack. That happens when the working database is reset but
+  `MUCKRAKE_ARTIFACT_PATH` is kept, or, on SQLite, when the latest
+  `dataset_runs` or `releases` row is deleted and its ID handed out again. A
+  crawl or `release-build` that hits a taken key now fails, and its run or
+  release is marked `failed`. Writes are exclusive creates, and a write that
+  fails part-way removes its partial file
+  ([LocalArtifactStore does not enforce artifact immutability](https://github.com/openlobbying/muckrake/issues/28)).
+
+## [0.6.1] - 2026-12-02
+
+Fixes to `resolver-import`, `resolver-export` and xref's pruning, which shipped
+in 0.6.0. One API change: `import_judgements` returns an `ImportResult` of
+`imported`, `kept` and `blocked` instead of an `(imported, skipped)` pair, so
+code that unpacks two values needs changing.
 
 ### Fixed
 
@@ -341,7 +375,8 @@ extraction runs at full scale with its paid results kept.
 See the [GitHub releases](https://github.com/openlobbying/muckrake/releases) for
 0.2.1 and before.
 
-[Unreleased]: https://github.com/openlobbying/muckrake/compare/v0.6.0...develop
+[Unreleased]: https://github.com/openlobbying/muckrake/compare/v0.6.1...develop
+[0.6.1]: https://github.com/openlobbying/muckrake/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/openlobbying/muckrake/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/openlobbying/muckrake/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/openlobbying/muckrake/compare/v0.4.0...v0.5.0
