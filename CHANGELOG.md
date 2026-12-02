@@ -6,6 +6,13 @@ version can change behaviour.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-02
+
+Fixes to `resolver-import`, `resolver-export` and xref's pruning, which shipped
+in 0.6.0. One API change: `import_judgements` returns an `ImportResult` of
+`imported`, `kept` and `blocked` instead of an `(imported, skipped)` pair, so
+code that unpacks two values needs changing.
+
 ### Fixed
 
 - `resolver-import` no longer merges across a decision. Each merge in the file
@@ -328,7 +335,8 @@ extraction runs at full scale with its paid results kept.
 See the [GitHub releases](https://github.com/openlobbying/muckrake/releases) for
 0.2.1 and before.
 
-[Unreleased]: https://github.com/openlobbying/muckrake/compare/v0.6.0...develop
+[Unreleased]: https://github.com/openlobbying/muckrake/compare/v0.6.1...develop
+[0.6.1]: https://github.com/openlobbying/muckrake/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/openlobbying/muckrake/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/openlobbying/muckrake/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/openlobbying/muckrake/compare/v0.4.0...v0.5.0
