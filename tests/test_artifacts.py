@@ -106,6 +106,22 @@ def test_put_file_and_put_json_refuse_existing_key(tmp_path: Path):
     assert store.resolve_path("runs/1/manifest.json").read_bytes() == b"{}"
 
 
+def test_put_file_move_links_into_place_and_refuses_existing_key(tmp_path: Path):
+    store = LocalArtifactStore(root=tmp_path / "store")
+    source = store.temp_dir(prefix="t-") / "pack.csv"
+    source.write_bytes(b"first")
+    stored = store.put_file(source, "releases/1/pack.csv", move=True)
+    assert stored.absolute_path.read_bytes() == b"first"
+    assert not source.exists()
+
+    again = store.temp_dir(prefix="t-") / "pack.csv"
+    again.write_bytes(b"second")
+    with pytest.raises(ArtifactExistsError):
+        store.put_file(again, "releases/1/pack.csv", move=True)
+    assert stored.absolute_path.read_bytes() == b"first"
+    assert again.read_bytes() == b"second"
+
+
 def test_new_path_refuses_existing_key_and_creates_parents(tmp_path: Path):
     store = LocalArtifactStore(root=tmp_path)
     path = store.new_path("runs/1/statements.pack.csv")
