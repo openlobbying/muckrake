@@ -208,6 +208,7 @@ def get_release_artifact(
                 select(table)
                 .where(table.c.release_id == release_id)
                 .where(table.c.artifact_type == artifact_type)
+                .where(table.c.deleted_at.is_(None))
                 .order_by(desc(table.c.id))
             )
             .mappings()
