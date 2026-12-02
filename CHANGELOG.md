@@ -21,6 +21,20 @@ version can change behaviour.
   of run and release artifacts skip deleted ones
   ([Artifact retention and compression](https://github.com/openlobbying/muckrake/issues/93)).
 
+### Changed
+
+- The artifact store refuses to write a storage key that already holds an
+  artifact, even with the same content, and raises `ArtifactExistsError`
+  (a `FileExistsError`). Artifacts were immutable only because keys come from
+  fresh run and release IDs, so a reused ID silently overwrote another run's or
+  release's pack. That happens when the working database is reset but
+  `MUCKRAKE_ARTIFACT_PATH` is kept, or, on SQLite, when the latest
+  `dataset_runs` or `releases` row is deleted and its ID handed out again. A
+  crawl or `release-build` that hits a taken key now fails, and its run or
+  release is marked `failed`. Writes are exclusive creates, and a write that
+  fails part-way removes its partial file
+  ([LocalArtifactStore does not enforce artifact immutability](https://github.com/openlobbying/muckrake/issues/28)).
+
 ## [0.6.1] - 2026-12-02
 
 Fixes to `resolver-import`, `resolver-export` and xref's pruning, which shipped
