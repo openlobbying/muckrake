@@ -16,6 +16,7 @@ from nomenklatura.db import Session, make_session
 from org_id import make_hashed_id, make_org_id
 
 from muckrake.extract.fetch import fetch_file, fetch_html, fetch_json, fetch_text
+from muckrake.observations import Observations
 from muckrake.settings import DATA_PATH, SQL_URI
 from muckrake.timestamps import FirstSeen
 from muckrake.units import UnitLedger, UnitRecord
@@ -115,15 +116,22 @@ class Dataset:
         self.data_path = get_dataset_path(self.name)
         self.resources_path = self.data_path / "resources"
         self.log = logging.getLogger(self.name)
-        self._cache_session: Session | None = None
+        self._session: Session | None = None
         self._cache: Cache | None = None
+        self._observations = Observations(self.name, self._working_session)
+
+    def _working_session(self) -> Session:
+        # One working-database session for the whole run, shared by the HTTP cache
+        # and observations (on SQLite, a second connection couldn't write while one
+        # holds the write lock), and committed by close().
+        if self._session is None:
+            self._session = make_session(SQL_URI)
+        return self._session
 
     @property
     def cache(self) -> Cache:
         if self._cache is None:
-            # One session for the whole run, committed by close().
-            self._cache_session = make_session(SQL_URI)
-            self._cache = Cache(self._cache_session, self.ftm, create=True)
+            self._cache = Cache(self._working_session(), self.ftm, create=True)
         return self._cache
 
     @property
@@ -184,9 +192,11 @@ class Dataset:
             raise RuntimeError(f"Unit {key!r} started inside another unit")
         self._unit_statements = []
         self._unit_warnings = []
+        self._observations.start_unit()
         try:
             func(*args, **kwargs)
         except Exception as exc:
+            self._observations.discard_unit()
             error = f"{type(exc).__name__}: {exc}"
             self.log.warning("Unit failed: %s: %s", key, error)
             self.units.add(UnitRecord(key, "failed", error=error, warnings=self._unit_warnings))
@@ -197,6 +207,7 @@ class Dataset:
         start = self.units.position()
         for stmt in statements:
             self.writer.write(stmt)
+        self._observations.keep_unit()
         record = UnitRecord(key, "succeeded", start, self.units.position(), warnings=warnings)
         self.units.add(record)
         return True
@@ -214,6 +225,41 @@ class Dataset:
             self._unit_warnings.append(warning)
         else:
             self.units.warnings.append(warning)
+
+    def observe_item(self, key: str, seen: datetime | None = None) -> datetime | None:
+        """Return when the source's record ``key`` was first seen in this dataset.
+
+        Use it to date a record (a listing, a registration) where the source doesn't.
+        ``key`` is the source's own ID for the record, never the FtM entity ID, so
+        the date survives changes to how entity IDs are made. A record dropped from
+        the source keeps its first sighting.
+
+        Returns None for a record that was already in the source at the dataset's
+        first observation (its baseline): it was there before we looked, so when it
+        appeared is unknown. Otherwise returns the time of the run that first saw
+        it (``seen`` for a backfill; see ``muckrake.observations``). Observations
+        made in a unit that fails are dropped, like its statements.
+        """
+        return self._observe(key, "", seen)
+
+    def observe_content(
+        self, key: str, checksum: str, seen: datetime | None = None
+    ) -> datetime | None:
+        """Return when the source's record ``key`` was first seen with its current content.
+
+        Use it to date a record's last change where the source doesn't. Compute
+        ``checksum`` from the record's source content the same way on every run:
+        changing what it covers makes every record look changed. Content that goes
+        A -> B -> A dates from the second A. Returns None for content that was
+        already in the source at the dataset's baseline (see ``observe_item``).
+        """
+        if not checksum:
+            raise ValueError("Observation checksum must not be empty")
+        return self._observe(key, checksum, seen)
+
+    def _observe(self, key: str, checksum: str, seen: datetime | None) -> datetime | None:
+        when = datetime.fromisoformat(self.run_time) if seen is None else seen
+        return self._observations.observe(key, checksum, when)
 
     def fetch_resource(self, name: str, url: str, **kwargs: Any):
         """Standard file downloader for datasets."""
@@ -237,10 +283,10 @@ class Dataset:
         return fetch_html(url, cache=self.cache, cache_days=cache_days, **kwargs)
 
     def close(self) -> None:
-        """Close the dataset and persist any cached data."""
-        if self._cache_session is not None:
-            self._cache_session.commit()
-            self._cache_session = None
+        """Close the dataset and commit its cached responses and observations."""
+        if self._session is not None:
+            self._session.commit()
+            self._session = None
             self._cache = None
 
 
