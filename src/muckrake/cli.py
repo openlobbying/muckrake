@@ -447,8 +447,12 @@ def resolver_export(path, include_automatic):
 def resolver_import(path):
     """Add judgements from an export; pairs already judged here are kept as they are."""
     with open_resolver() as resolver:
-        imported, kept = import_judgements(resolver, path)
-    click.echo(f"Imported {imported} judgements; kept {kept} already judged here.")
+        result = import_judgements(resolver, path)
+    click.echo(
+        f"Imported {result.imported} judgements; kept {result.kept} already judged here; "
+        f"blocked {result.blocked}: merges that would join entities kept apart, or "
+        "judgements against a cluster that isn't here (each logged above)."
+    )
 
 
 @cli.command("dedupe-edges")

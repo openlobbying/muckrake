@@ -6,6 +6,44 @@ version can change behaviour.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-02
+
+Fixes to `resolver-import`, `resolver-export` and xref's pruning, which shipped
+in 0.6.0. One API change: `import_judgements` returns an `ImportResult` of
+`imported`, `kept` and `blocked` instead of an `(imported, skipped)` pair, so
+code that unpacks two values needs changing.
+
+### Fixed
+
+- `resolver-import` no longer merges across a decision. Each merge in the file
+  is checked against the clusters here, grown by the merges imported before it,
+  and against the negative and unsure judgements here and in the file. 0.6.0
+  checked each merge alone, so two merges in the file joined by a merge here
+  could cross a negative here, and an imported negative could end up inside a
+  cluster the same import made
+  ([Fix resolver-import's conflict checks and xref's prune, from Nicu's reviews](https://github.com/openlobbying/muckrake/issues/99)).
+- `resolver-export` without `--all` also writes the automatic merges of every
+  cluster a person's judgement touches. A person judging against a cluster
+  xref made judges against its `NK-` ID, which only xref's edges defined, so
+  the judgement was lost after a restore and a new xref run.
+- `resolver-import` imports a negative or unsure judgement against a canonical
+  ID only if that cluster is here or comes with the import, so a judgement
+  never points at a cluster that doesn't exist.
+- `resolver-import` counts what it blocks (merges that would join entities kept
+  apart, and judgements against a cluster that isn't here) apart from pairs
+  already judged here, and logs each. `import_judgements`
+  returns an `ImportResult` of `imported`, `kept` and `blocked`.
+- A suggestion that an import replaces is soft-deleted at the time of the
+  import, not at the imported judgement's original time.
+- `xref` prunes only its own (`muckrake/xref`) suggestions, so another user's
+  (an enricher's, against IDs from no pack) are kept. It keeps suggestions
+  against a cluster's older canonical IDs, and it prunes nothing unless every
+  dataset has a pack: one missing pack (or running outside the project, with
+  none found) would otherwise prune every suggestion involving that dataset. It
+  warns about each dataset that has no pack.
+- `xref` closes its LevelDB store when it finishes, so a second run in the same
+  process can open it.
+
 ## [0.6.0] - 2026-11-29
 
 Tools to measure NER precision, backups of dedupe judgements, and xref fixes for
@@ -297,7 +335,8 @@ extraction runs at full scale with its paid results kept.
 See the [GitHub releases](https://github.com/openlobbying/muckrake/releases) for
 0.2.1 and before.
 
-[Unreleased]: https://github.com/openlobbying/muckrake/compare/v0.6.0...develop
+[Unreleased]: https://github.com/openlobbying/muckrake/compare/v0.6.1...develop
+[0.6.1]: https://github.com/openlobbying/muckrake/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/openlobbying/muckrake/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/openlobbying/muckrake/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/openlobbying/muckrake/compare/v0.4.0...v0.5.0
