@@ -33,6 +33,7 @@ from muckrake.extract.ner.storage import AUTO_REVIEWER, export_candidates, impor
 from muckrake.extract.ner.storage import get_connection as get_ner_connection
 from muckrake.load import run_load
 from muckrake.logging import configure_logging
+from muckrake.prune import apply_prune, plan_prune
 from muckrake.release import list_releases, run_release_build, run_release_publish
 from muckrake.settings import ensure_sqlite_dirs, get_published_sql_uri, get_working_sql_uri
 
@@ -66,6 +67,7 @@ class MuckrakeGroup(click.Group):
             ],
         ),
         ("Build releases", ["release-build", "release-list", "release-publish"]),
+        ("Manage storage", ["artifact-prune"]),
         ("Load to database", ["load", "export"]),
         ("Inspect and edit entities", ["add", "get", "search", "update"]),
     ]
@@ -649,6 +651,87 @@ def release_list(limit):
                 f"{release.id}\t{release.status}\tcreated={release.created_at}"
                 f"\tpublished={release.published_at or '-'}"
             )
+    except Exception as e:
+        log.exception(e)
+        sys.exit(1)
+
+
+def _count(n: int, noun: str) -> str:
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
+
+
+def _format_bytes(size: int) -> str:
+    value = float(size)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1000:
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1000
+    return f"{value:.1f} TB"
+
+
+@cli.command("artifact-prune")
+@click.option(
+    "--keep-runs",
+    type=click.IntRange(min=0),
+    default=3,
+    show_default=True,
+    help="Latest runs of each dataset to keep, on top of those always kept",
+)
+@click.option(
+    "--keep-releases",
+    type=click.IntRange(min=0),
+    default=2,
+    show_default=True,
+    help="Latest built or published releases to keep, on top of the published one",
+)
+@click.option("--yes", is_flag=True, default=False, help="Delete; without it, only list")
+def artifact_prune(keep_runs, keep_releases, yes):
+    """Delete the artifacts of old dataset runs and releases.
+
+    Lists what it would delete unless given --yes. Always kept: the published
+    release, releases still building, every run a kept release was built from,
+    each dataset's latest successful run, the run the next crawl reads first_seen
+    dates from, its latest crawl (for --retry-failed) and runs still running.
+    The runs and releases stay in the database, with their artifacts marked
+    deleted.
+    """
+    try:
+        plan = plan_prune(keep_runs=keep_runs, keep_releases=keep_releases)
+        for run_id, reasons in sorted(plan.kept_runs.items()):
+            log.info("Keeping run %s: %s", run_id, "; ".join(reasons))
+        for release_id, reasons in sorted(plan.kept_releases.items()):
+            log.info("Keeping release %s: %s", release_id, "; ".join(reasons))
+        for line in plan.unfinished:
+            click.echo(f"Kept, still unfinished or killed: {line}")
+        click.echo(
+            f"Keeping the artifacts of {_count(len(plan.kept_runs), 'run')} "
+            f"and {_count(len(plan.kept_releases), 'release')}."
+        )
+        if not plan.artifacts:
+            click.echo("Nothing to delete.")
+            return
+        owners: dict[tuple[str, int], list] = {}
+        for artifact in plan.artifacts:
+            owners.setdefault((artifact.owner, artifact.owner_id), []).append(artifact)
+        verb = "Deleting" if yes else "Would delete"
+        runs = sum(1 for owner, _ in owners if owner == "run")
+        click.echo(
+            f"{verb} {_count(len(plan.artifacts), 'artifact')} "
+            f"({_format_bytes(plan.size_bytes)}) of {_count(runs, 'run')} "
+            f"and {_count(len(owners) - runs, 'release')}:"
+        )
+        for (owner, owner_id), artifacts in owners.items():
+            first = artifacts[0]
+            name = f"{first.dataset_name} " if first.dataset_name else ""
+            size = _format_bytes(sum(a.size_bytes for a in artifacts))
+            click.echo(f"  {owner} {owner_id}\t{name}{first.status}\t{first.started_at}\t{size}")
+        if not yes:
+            click.echo("Nothing deleted. Run again with --yes to delete them.")
+            return
+        freed = apply_prune(plan)
+        click.echo(
+            f"Deleted {_count(len(plan.artifacts), 'artifact')}, {_format_bytes(freed)} freed."
+        )
     except Exception as e:
         log.exception(e)
         sys.exit(1)

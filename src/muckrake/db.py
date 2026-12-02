@@ -108,6 +108,8 @@ def get_dataset_run_artifacts_table(metadata: MetaData | None = None) -> Table:
         Column("size_bytes", BigInteger(), nullable=False),
         Column("metadata_json", Text(), nullable=True),
         Column("created_at", String(), nullable=False),
+        # Set when artifact-prune deleted the file; the row stays as history.
+        Column("deleted_at", String(), nullable=True),
         extend_existing=True,
     )
 
@@ -190,6 +192,8 @@ def get_release_artifacts_table(metadata: MetaData | None = None) -> Table:
         Column("size_bytes", BigInteger(), nullable=False),
         Column("metadata_json", Text(), nullable=True),
         Column("created_at", String(), nullable=False),
+        # Set when artifact-prune deleted the file; the row stays as history.
+        Column("deleted_at", String(), nullable=True),
         extend_existing=True,
     )
 
@@ -293,6 +297,7 @@ def init_database(uri: str = SQL_URI) -> Engine:
     _ensure_release_constraints(engine)
     _ensure_resolver_lock_constraints(engine)
     _ensure_resolver_cluster_skip_constraints(engine)
+    _ensure_artifact_deleted_at(engine, [dataset_run_artifacts, release_artifacts])
     _sync_postgres_sequences(
         engine,
         [
@@ -491,6 +496,15 @@ def _ensure_artifact_sizes(engine: Engine, tables: list[Table]) -> None:
         if column is not None and not isinstance(column["type"], BigInteger):
             with engine.begin() as conn:
                 conn.execute(text(f"ALTER TABLE {table.name} ALTER COLUMN size_bytes TYPE BIGINT"))
+
+
+def _ensure_artifact_deleted_at(engine: Engine, tables: list[Table]) -> None:
+    """Add ``deleted_at`` to artifact tables made before artifact-prune."""
+    inspector = inspect(engine)
+    for table in tables:
+        if "deleted_at" not in {c["name"] for c in inspector.get_columns(table.name)}:
+            with engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE {table.name} ADD COLUMN deleted_at VARCHAR"))
 
 
 def _ensure_release_constraints(engine: Engine) -> None:
