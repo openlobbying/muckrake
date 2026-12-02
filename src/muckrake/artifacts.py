@@ -28,6 +28,24 @@ class LocalArtifactStore:
     def resolve_path(self, storage_key: str) -> Path:
         return self.root / storage_key
 
+    def delete(self, storage_key: str) -> bool:
+        """Delete an artifact, and the directories it leaves empty, up to the root.
+
+        Only ``artifact-prune`` deletes artifacts, and only ones nothing needs (see
+        ``muckrake.prune``). Returns False if the file was already gone.
+        """
+        path = self.resolve_path(storage_key)
+        existed = path.exists()
+        path.unlink(missing_ok=True)
+        for parent in path.parents:
+            if parent == self.root or not parent.is_relative_to(self.root):
+                break
+            try:
+                parent.rmdir()
+            except OSError:  # not empty: other artifacts of the run, or files we don't know
+                break
+        return existed
+
     def exists(self, storage_key: str) -> bool:
         return self.resolve_path(storage_key).exists()
 

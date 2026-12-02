@@ -6,6 +6,21 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `artifact-prune` deletes the artifacts (packs, unit ledgers, manifests) of
+  dataset runs and releases that nothing needs any more. It only lists them,
+  with the space they take, unless given `--yes`. It keeps the published
+  release, releases still building, the `--keep-releases` latest built ones
+  (default 2) and every run they were built from. Of each dataset it keeps the
+  `--keep-runs` latest runs (default 3), the latest successful or `partial`
+  run, the run the next crawl takes `first_seen` dates from, the latest crawl
+  (for `--retry-failed`) and runs still marked `running`. Runs and releases stay
+  in the database. `dataset_run_artifacts` and `release_artifacts` gain a
+  `deleted_at` column (added to existing databases on start-up), and the readers
+  of run and release artifacts skip deleted ones
+  ([Artifact retention and compression](https://github.com/openlobbying/muckrake/issues/93)).
+
 ## [0.6.1] - 2026-12-02
 
 Fixes to `resolver-import`, `resolver-export` and xref's pruning, which shipped
