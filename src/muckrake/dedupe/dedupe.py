@@ -5,11 +5,12 @@ from followthemoney import model
 from nomenklatura.db import make_session
 from nomenklatura.judgement import Judgement
 from nomenklatura.matching import DefaultAlgorithm, get_algorithm
-from nomenklatura.resolver import Resolver
+from nomenklatura.resolver import Identifier, Resolver
 from nomenklatura.xref import xref as nk_xref
 
 from muckrake.dataset import find_datasets, get_dataset_path, load_config
 from muckrake.db import ensure_resolver_schema, open_resolver
+from muckrake.dedupe.backup import XREF_USER
 from muckrake.extract.ner.materialize import iter_dataset_statements
 from muckrake.settings import DATA_PATH, PROFILE_URL, SQL_URI
 from muckrake.store import get_level_store
@@ -17,32 +18,51 @@ from muckrake.store import get_level_store
 log = logging.getLogger(__name__)
 
 
-def load_statements(store, dataset_names) -> set[str]:
-    """Load statements from pack files into a store; returns the entity IDs loaded."""
+def load_statements(store, dataset_names) -> set[str] | None:
+    """Load statements from pack files into a store.
+
+    Returns the entity IDs loaded, or None if any dataset has no pack, since the
+    IDs are then incomplete.
+    """
     log.info("Loading statements into store...")
-    entity_ids: set[str] = set()
+    entity_ids: set[str] | None = set()
     with store.writer() as writer:
         for ds_name in dataset_names:
             pack_path = get_dataset_path(ds_name) / "statements.pack.csv"
-            if pack_path.exists():
-                for stmt in iter_dataset_statements(ds_name, pack_path):
-                    writer.add_statement(stmt)
+            if not pack_path.exists():
+                log.warning("No statements for %s: %s doesn't exist.", ds_name, pack_path)
+                entity_ids = None
+                continue
+            for stmt in iter_dataset_statements(ds_name, pack_path):
+                writer.add_statement(stmt)
+                if entity_ids is not None:
                     entity_ids.add(stmt.entity_id)
     return entity_ids
 
 
-def prune_stale_suggestions(resolver: Resolver, entity_ids: set[str]) -> int:
-    """Soft-delete suggestions whose source or target is no longer in the store.
+def prune_stale_suggestions(resolver: Resolver, entity_ids: set[str] | None) -> int:
+    """Soft-delete xref's suggestions whose source or target is no longer in the store.
 
-    An ID is present if it's one of ``entity_ids`` or the canonical ID of a
-    cluster that contains one. Judged edges are never touched. Returns how many
-    suggestions were removed.
+    An ID is present if it's one of ``entity_ids`` or in a cluster with one,
+    which covers every canonical ID a cluster has had. Only suggestions by
+    ``muckrake/xref`` are pruned, so others' (an enricher's, against IDs from
+    no pack) are kept, and judged edges are never touched. With ``entity_ids``
+    None (a dataset had no pack) or empty (no packs found, as when xref runs in
+    the wrong folder), nothing is pruned. Returns how many suggestions were removed.
     """
-    present = entity_ids | {resolver.get_canonical(entity_id) for entity_id in entity_ids}
+    if not entity_ids:
+        log.warning("Not every dataset's entities were loaded, so no suggestions are pruned.")
+        return 0
+    present = {
+        node.id
+        for entity_id in entity_ids
+        for node in resolver.connected(Identifier.get(entity_id))
+    }
     stale = [
         edge
         for edge in resolver.all_edges(include_suggestions=True)
         if edge.judgement == Judgement.NO_JUDGEMENT
+        and edge.user == XREF_USER
         and (edge.source.id not in present or edge.target.id not in present)
     ]
     for edge in stale:
@@ -62,41 +82,43 @@ def run_xref(
     all_configs = find_datasets()
     dataset_names = [load_config(c).name for c in all_configs]
 
+    algorithm_type = get_algorithm(algorithm)
+    if algorithm_type is None:
+        raise ValueError(f"Unknown algorithm: {algorithm}")
+
     store = get_level_store(dataset_names, fresh=True)
     # nomenklatura keeps an index folder's stopwords and filtered entries from the
     # run that created them, so a reused folder blocks on that run's entities (and
     # one from an older nomenklatura can lack tables a newer one needs). Start empty.
     index_dir = DATA_PATH / "xref-index"
     shutil.rmtree(index_dir, ignore_errors=True)
-
-    algorithm_type = get_algorithm(algorithm)
-    if algorithm_type is None:
-        raise ValueError(f"Unknown algorithm: {algorithm}")
-
-    entity_ids = load_statements(store, dataset_names)
-
-    ensure_resolver_schema(SQL_URI)
-    # xref commits its suggestions in batches as it goes (session checkpoints).
-    with make_session(SQL_URI) as session:
-        resolver: Resolver = Resolver(session, create=True)
-        resolver.load_into_memory()
-        # Suggestions for entities that are gone (replaced by NER splits, or no
-        # longer crawled) would otherwise stay in the review queue, and an
-        # auto-merge threshold would turn them into judgements about nothing.
-        removed = prune_stale_suggestions(resolver, entity_ids)
-        log.info("Removed %s suggestions for entities no longer in the store.", removed)
-        nk_xref(
-            resolver,
-            session,
-            store,
-            index_dir,
-            limit=limit,
-            range=model.get(schema) if schema else None,
-            auto_threshold=threshold,
-            algorithm=algorithm_type,
-            focus_datasets={focus_dataset} if focus_dataset else None,
-            user="muckrake/xref",
-        )
+    try:
+        entity_ids = load_statements(store, dataset_names)
+        ensure_resolver_schema(SQL_URI)
+        # xref commits its suggestions in batches as it goes (session checkpoints).
+        with make_session(SQL_URI) as session:
+            resolver: Resolver = Resolver(session, create=True)
+            resolver.load_into_memory()
+            # Suggestions for entities that are gone (replaced by NER splits, or no
+            # longer crawled) would otherwise stay in the review queue, and an
+            # auto-merge threshold would turn them into judgements about nothing.
+            removed = prune_stale_suggestions(resolver, entity_ids)
+            log.info("Removed %s suggestions for entities no longer in the store.", removed)
+            nk_xref(
+                resolver,
+                session,
+                store,
+                index_dir,
+                limit=limit,
+                range=model.get(schema) if schema else None,
+                auto_threshold=threshold,
+                algorithm=algorithm_type,
+                focus_datasets={focus_dataset} if focus_dataset else None,
+                user=XREF_USER,
+            )
+    finally:
+        # LevelDB locks its folder until the store is closed.
+        store.close()
     log.info("Xref complete.")
 
 

@@ -52,7 +52,8 @@ def make_dataset(
     Creates a ``config.yml`` discoverable via ``MUCKRAKE_DATASET_PATHS`` and, when
     ``write_pack`` is true, a ``statements.pack.csv`` at the dataset's default
     location built from ``entities``. Pass ``write_pack=False`` to leave the pack
-    absent (to exercise the missing-pack path).
+    absent (to exercise the missing-pack path). ``config`` adds keys to
+    ``config.yml`` (e.g. ``assertions``).
     """
     roots = tmp_path / "datasets"
     roots.mkdir()
@@ -63,12 +64,14 @@ def make_dataset(
         *,
         name: str | None = None,
         write_pack: bool = True,
+        config: dict[str, Any] | None = None,
     ) -> tuple[str, Path]:
         name = name or f"ds_{uuid.uuid4().hex[:8]}"
         config_dir = roots / name
         config_dir.mkdir(parents=True)
         config_path = config_dir / "config.yml"
-        config_path.write_text(yaml.safe_dump({"name": name, "title": name, "prefix": name}))
+        data = {"name": name, "title": name, "prefix": name, **(config or {})}
+        config_path.write_text(yaml.safe_dump(data))
 
         pack_path = get_dataset_path(name) / "statements.pack.csv"
         if write_pack:

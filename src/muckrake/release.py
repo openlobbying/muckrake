@@ -18,10 +18,21 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.schema import CreateIndex, CreateTable
 
 from muckrake.artifacts import get_artifact_store
+from muckrake.checks import (
+    Assertion,
+    AssertionResult,
+    DatasetStats,
+    ReferenceReport,
+    ReleaseChecks,
+    check_assertions,
+    load_assertions,
+    run_checks,
+)
 from muckrake.dataset import find_datasets, load_config
 from muckrake.db import (
     create_identifier_index,
     create_search_view,
+    get_linker,
     get_release_artifacts_table,
     get_release_inputs_table,
     get_releases_table,
@@ -219,6 +230,7 @@ def get_release_artifact(
                 select(table)
                 .where(table.c.release_id == release_id)
                 .where(table.c.artifact_type == artifact_type)
+                .where(table.c.deleted_at.is_(None))
                 .order_by(desc(table.c.id))
             )
             .mappings()
@@ -232,8 +244,26 @@ def get_release_artifact(
 def run_release_build(
     dataset_names: Iterable[str] | None = None,
     notes: str | None = None,
+    allow_failed_assertions: Iterable[str] = (),
 ) -> int:
-    selected = _resolve_dataset_names(dataset_names)
+    """Build a release from each dataset's latest successful (or partial) run.
+
+    The release's statements are checked before they are stored (see
+    ``muckrake.checks``): a failed ``min`` assertion fails the build, unless its
+    dataset is named in ``allow_failed_assertions``; the manifest records that
+    override, the assertion results and the reference check.
+    """
+    configs = _resolve_datasets(dataset_names)
+    selected = list(configs)
+    # Parse every config's assertions before building anything, so a typo in one
+    # fails at once rather than after the pack is written.
+    assertions = {name: load_assertions(path) for name, path in configs.items()}
+    allowed = set(allow_failed_assertions)
+    if unknown := allowed - set(selected):
+        raise ValueError(
+            f"--allow-failed-assertions names datasets not in this release: "
+            f"{', '.join(sorted(unknown))}"
+        )
     dataset_runs: list[tuple[str, int, Path]] = []
     # Runs that finished `partial`: what each is known to be missing.
     incomplete: dict[str, dict[str, Any]] = {}
@@ -281,6 +311,10 @@ def run_release_build(
                         writer.write(stmt)
             writer.close()
 
+        with timer.phase("checks"):
+            checks = run_checks(temp_pack, temp_dir, get_linker())
+        results = _check_release(checks, assertions, allowed)
+
         with timer.phase("store_pack"):
             stored_pack = store.put_file(temp_pack, f"{storage_prefix}/statements.pack.csv")
         add_release_artifact(
@@ -302,8 +336,25 @@ def run_release_build(
                     "dataset_name": name,
                     "dataset_run_id": run_id,
                     **({"incomplete": incomplete[name]} if name in incomplete else {}),
+                    "entity_count": checks.stats.get(name, DatasetStats()).entity_count,
+                    "assertions": [result.to_dict() for result in results[name]],
+                    "references": checks.references.get(name, ReferenceReport()).to_dict(),
                 }
                 for name, run_id, _ in dataset_runs
+            ],
+            # Every check skipped on request, so a release that shipped past one
+            # says so. Each lists the `min` assertions it let through.
+            "overrides": [
+                {
+                    "dataset_name": name,
+                    "override": "allow_failed_assertions",
+                    "failed_assertions": [
+                        result.to_dict()
+                        for result in results[name]
+                        if not result.passed and result.assertion.bound == "min"
+                    ],
+                }
+                for name in sorted(allowed)
             ],
             "artifacts": [
                 {
@@ -536,7 +587,61 @@ def _copy_resolver_state() -> None:
             target_conn.execute(table.insert(), [dict(row) for row in rows])
 
 
-def _resolve_dataset_names(dataset_names: Iterable[str] | None) -> list[str]:
+def _check_release(
+    checks: ReleaseChecks,
+    assertions: dict[str, list[Assertion]],
+    allowed: set[str],
+) -> dict[str, list[AssertionResult]]:
+    """Log the checks' findings, and fail on a `min` assertion nobody overrode."""
+    results: dict[str, list[AssertionResult]] = {}
+    fatal: list[AssertionResult] = []
+    for name, dataset_assertions in assertions.items():
+        stats = checks.stats.get(name, DatasetStats())
+        if stats.entity_count == 0:
+            log.warning("Release input %s has no entities", name)
+        results[name] = check_assertions(name, dataset_assertions, stats)
+        for result in results[name]:
+            if result.passed:
+                continue
+            if result.assertion.bound == "max":
+                log.warning("Assertion failed: %s", result.describe())
+            elif name in allowed:
+                log.warning("Assertion failed (allowed): %s", result.describe())
+            else:
+                log.error("Assertion failed: %s", result.describe())
+                fatal.append(result)
+
+    for name, report in checks.references.items():
+        for group in report.dangling:
+            log.warning(
+                "%s: %d references of %s point at no entity in the release, e.g. %s",
+                name,
+                group.count,
+                group.property,
+                group.examples[0],
+            )
+        for group in report.out_of_range:
+            log.warning(
+                "%s: %d references of %s point at %s, not %s, e.g. %s",
+                name,
+                group.count,
+                group.property,
+                group.target_schema,
+                group.range,
+                group.examples[0],
+            )
+
+    if fatal:
+        failures = "; ".join(result.describe() for result in fatal)
+        raise ValueError(
+            f"Release assertions failed: {failures}. Fix the crawl, or pass "
+            "--allow-failed-assertions <dataset> to build anyway."
+        )
+    return results
+
+
+def _resolve_datasets(dataset_names: Iterable[str] | None) -> dict[str, Path]:
+    """The datasets to build, by name, with their config files."""
     if dataset_names:
         configs = []
         for dataset_name in dataset_names:
@@ -545,7 +650,7 @@ def _resolve_dataset_names(dataset_names: Iterable[str] | None) -> list[str]:
         configs = find_datasets()
     if not configs:
         raise ValueError("No datasets found for release build")
-    return [load_config(config).name for config in configs]
+    return {load_config(config).name: config for config in configs}
 
 
 def _ensure_published_db_is_separate() -> None:

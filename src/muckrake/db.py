@@ -8,7 +8,18 @@ from typing import Any, cast
 from nomenklatura.db import Session, get_engine, get_metadata, make_session, make_statement_table
 from nomenklatura.resolver import Identifier, Linker, Resolver
 from org_id import is_org_id
-from sqlalchemy import BigInteger, Column, Integer, MetaData, String, Table, Text, inspect, text
+from sqlalchemy import (
+    BigInteger,
+    Column,
+    DateTime,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    Text,
+    inspect,
+    text,
+)
 from sqlalchemy.engine import Connection, Engine
 
 from muckrake.settings import PUBLISHED_SQL_URI, SQL_URI
@@ -108,6 +119,8 @@ def get_dataset_run_artifacts_table(metadata: MetaData | None = None) -> Table:
         Column("size_bytes", BigInteger(), nullable=False),
         Column("metadata_json", Text(), nullable=True),
         Column("created_at", String(), nullable=False),
+        # Set when artifact-prune deleted the file; the row stays as history.
+        Column("deleted_at", String(), nullable=True),
         extend_existing=True,
     )
 
@@ -194,8 +207,36 @@ def get_release_artifacts_table(metadata: MetaData | None = None) -> Table:
         Column("size_bytes", BigInteger(), nullable=False),
         Column("metadata_json", Text(), nullable=True),
         Column("created_at", String(), nullable=False),
+        # Set when artifact-prune deleted the file; the row stays as history.
+        Column("deleted_at", String(), nullable=True),
         extend_existing=True,
     )
+
+
+def get_observations_table(metadata: MetaData | None = None) -> Table:
+    """When each source record (``key``) of a dataset was seen with each content.
+
+    A row is one stretch of time over which a record kept the same ``checksum`` (``""``
+    for observations of the key alone), so content that changes A -> B -> A has two A
+    rows. The row with ``key = ""`` marks the dataset's baseline, its first observation.
+    See ``muckrake.observations``.
+    """
+    metadata = _resolved_metadata(metadata)
+    return Table(
+        "observations",
+        metadata,
+        Column("dataset", String(), primary_key=True),
+        Column("key", String(), primary_key=True),
+        Column("checksum", String(), primary_key=True),
+        Column("first_seen", DateTime(), primary_key=True),
+        Column("last_seen", DateTime(), nullable=False),
+        extend_existing=True,
+    )
+
+
+def ensure_observations_schema(conn: Connection) -> None:
+    """Create the observations table if it's missing, e.g. in a database made before it."""
+    get_observations_table(MetaData()).create(bind=conn, checkfirst=True)
 
 
 @contextmanager
@@ -290,6 +331,8 @@ def init_database(uri: str = SQL_URI) -> Engine:
             continue
         table.create(bind=engine, checkfirst=True)
     _add_missing_indexes(engine, statement_table)
+    with engine.begin() as conn:
+        ensure_observations_schema(conn)
     _ensure_artifact_sizes(engine, [dataset_run_artifacts, release_artifacts])
     _ensure_ner_candidates_review_columns(engine)
     _ensure_release_columns(engine)
@@ -298,6 +341,7 @@ def init_database(uri: str = SQL_URI) -> Engine:
     _ensure_release_constraints(engine)
     _ensure_resolver_lock_constraints(engine)
     _ensure_resolver_cluster_skip_constraints(engine)
+    _ensure_artifact_deleted_at(engine, [dataset_run_artifacts, release_artifacts])
     _sync_postgres_sequences(
         engine,
         [
@@ -505,6 +549,15 @@ def _ensure_artifact_sizes(engine: Engine, tables: list[Table]) -> None:
         if column is not None and not isinstance(column["type"], BigInteger):
             with engine.begin() as conn:
                 conn.execute(text(f"ALTER TABLE {table.name} ALTER COLUMN size_bytes TYPE BIGINT"))
+
+
+def _ensure_artifact_deleted_at(engine: Engine, tables: list[Table]) -> None:
+    """Add ``deleted_at`` to artifact tables made before artifact-prune."""
+    inspector = inspect(engine)
+    for table in tables:
+        if "deleted_at" not in {c["name"] for c in inspector.get_columns(table.name)}:
+            with engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE {table.name} ADD COLUMN deleted_at VARCHAR"))
 
 
 def _ensure_release_constraints(engine: Engine) -> None:
