@@ -6,6 +6,18 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- Observations: `dataset.observe_item(key)` and `dataset.observe_content(key,
+  checksum)` return when a source record, or its current content, was first
+  seen, keyed on the source's own record ID rather than on statement IDs. Records
+  already in the source at the dataset's first observation return `None`;
+  content that changes A → B → A dates from the second A; `seen=` replays
+  archived snapshots oldest first. They're kept in a new `observations` table in
+  the working database, which `init_database` adds to existing databases; a failed
+  unit's observations are dropped
+  ([Observations: date records by when their source ID or content was first seen](https://github.com/openlobbying/muckrake/issues/108)).
+
 ### Fixed
 
 - `resolver-import` no longer merges across a decision. Each merge in the file
