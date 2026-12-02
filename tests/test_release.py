@@ -74,7 +74,7 @@ def test_release_records_build_and_publish_timings(make_dataset):
     assert built.built_at is not None and built.published_at is None
     timings = json.loads(built.stats_json)["timings"]
     assert set(timings) == {"build"}
-    assert {"ner_plan", "write_pack", "store_pack", "total"} == set(timings["build"])
+    assert {"ner_plan", "write_pack", "checks", "store_pack", "total"} == set(timings["build"])
 
     run_release_publish(release_id)
     published = get_release(release_id)

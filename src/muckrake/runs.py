@@ -73,6 +73,7 @@ class DatasetRunArtifact:
     size_bytes: int
     metadata_json: str | None
     created_at: str
+    deleted_at: str | None = None
 
 
 def create_dataset_run(
@@ -186,6 +187,7 @@ def get_dataset_run_artifact(
                 select(table)
                 .where(table.c.dataset_run_id == run_id)
                 .where(table.c.artifact_type == artifact_type)
+                .where(table.c.deleted_at.is_(None))
                 .order_by(desc(table.c.id))
             )
             .mappings()
@@ -211,6 +213,7 @@ def get_latest_successful_artifact(
                 .where(runs.c.dataset_name == dataset_name)
                 .where(runs.c.status.in_(USABLE_RUN_STATUSES))
                 .where(artifacts.c.artifact_type == artifact_type)
+                .where(artifacts.c.deleted_at.is_(None))
                 .order_by(desc(runs.c.started_at), desc(artifacts.c.id))
             )
             .mappings()
