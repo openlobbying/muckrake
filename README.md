@@ -18,8 +18,8 @@ muckrake and a project together is in
 - [Quickstart](#quickstart)
 - [Installation](#installation)
 - [How it works](#how-it-works)
-- [Guides](#guides): [writing a crawler](#writing-a-crawler), [entity extraction](#entity-extraction-ner), [deduplication](#deduplication), [releases](#releases-and-publishing), [Postgres](#using-postgres)
-- Reference: [CLI](docs/cli.md), [environment variables](docs/env.md), [NER](src/muckrake/extract/ner/README.md), [dedupe review](src/muckrake/dedupe/README.md), [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md)
+- [Guides](#guides): [writing a crawler](#writing-a-crawler), [entity extraction](#entity-extraction-ner), [deduplication](#deduplication), [releases](#releases-and-publishing), [deleting old artifacts](#deleting-old-artifacts), [Postgres](#using-postgres)
+- Reference: [CLI](docs/cli.md), [strict crawling](docs/strict-crawling.md), [environment variables](docs/env.md), [NER](src/muckrake/extract/ner/README.md), [dedupe review](src/muckrake/dedupe/README.md), [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md)
 
 ## Quickstart
 
@@ -95,7 +95,9 @@ Data moves through these stages:
    function, which emits FtM entities as statements. Each crawl records a row in
    `dataset_runs` and writes an immutable artifact under `MUCKRAKE_ARTIFACT_PATH`
    (default `data/artifacts/`); the latest successful or `partial` run is mirrored to
-   `data/datasets/<name>/statements.pack.csv`.
+   `data/datasets/<name>/statements.pack.csv`. The artifact store never overwrites
+   an artifact: if you reset the working database, start a new artifact
+   directory too, or the reused run IDs make crawls fail.
 2. **Extract** (`ner-extract`, `ner-review`, optional) splits text fields that
    name several entities at once into separate entity candidates for review.
 3. **Load** (`muckrake load`) reads the statement packs, applies approved
@@ -144,6 +146,11 @@ the working database's `cache` table for `cache_days=N`) or `dataset.fetch_resou
 retries with backoff; set `MUCKRAKE_HTTP_MIN_INTERVAL` to rate-limit each host.
 
 A crawler should crash on data it can't interpret rather than emit a guess.
+[Strict crawling](docs/strict-crawling.md) describes how, and the helpers for it:
+`dataset.audit_data(record, ignore=[...])` warns about every field a crawler left
+unmapped in a record it popped fields from, and `dataset.assert_hash(source,
+expected)` warns (or raises) when a source the crawler was fitted to by hand no
+longer matches the hash of the version a maintainer reviewed.
 
 #### Units of work and `--retry-failed`
 
@@ -173,6 +180,17 @@ as `partial`, the warnings are counted by reason in the end-of-crawl log and
 listed in the run's stats, and warnings raised inside a unit are carried over by
 `--retry-failed`. `release-build` logs every `partial` input and records what it's
 missing (failed units and warnings by reason) in the release manifest.
+
+Entities from `dataset.make` record two gaps of their own. A value its property
+type can't interpret (a date like `31.02.2020`, a malformed URL, an unknown
+country), which followthemoney drops without a word, is recorded as "value
+rejected by its type". A value longer than its type's `max_length` (65,000
+characters for text, 1,024 for strings), which a published database would refuse,
+is dropped and recorded as "value too long for its type". Fix the mapping, or cut
+the value yourself and record that. A crawler that deliberately uses a type as a
+filter (keeping only the words of a field that parse as email addresses, say)
+passes `strict=False` to `add` or `set`, and values the type rejects are then
+dropped silently; over-long values are still recorded.
 
 #### Dating records with observations
 
@@ -284,6 +302,71 @@ and fails if any dataset has none, so name the datasets you want when some have
 never been crawled. Set `MUCKRAKE_PUBLISHED_DATABASE_URL` to a separate database
 before publishing.
 
+#### Release checks: assertions and references
+
+Before storing a release, `release-build` checks each dataset's statements against
+the `assertions:` block of its `config.yml`, in the shape of zavod's
+[data assertions](https://github.com/opensanctions/opensanctions/blob/9d55eace7e21cc3d2b7052fa16e25f339cc5f8ad/zavod/docs/metadata.md). A
+failed `min` fails the build, naming the dataset, the metric, and the expected and
+actual values; a failed `max` logs a warning. The block goes at the top level of
+`config.yml` (or inside its `dataset:` block); an unknown bound, metric, schema,
+property or country is an error, so a typo never switches a check off.
+
+```yaml
+assertions:
+  min:
+    entity_count: 8000             # all entities, of any schema
+    schema_entities:
+      Company: 4000                # entities of exactly this schema
+      Directorship: 3000
+    country_entities:
+      gb: 4000                     # entities with this country in any country-typed property
+    countries: 1                   # distinct countries
+    entities_with_prop:
+      Company:
+        registrationNumber: 3500   # Companies with the property set
+    property_fill_rate:
+      Company:
+        incorporationDate: 0.9     # share of Companies with it set, 0 to 1
+  max:
+    schema_entities:
+      Company: 10000
+```
+
+Set bounds from a healthy run you understand: a `min` about 80% of its value, a
+`max` about twice it. When a bound fails, explain the run before you move the bound.
+If the change is real, move it outward from the new value by the same rule;
+if you can't explain it, fix the crawler or the source access instead. Fill rates
+take a small margin rather than the 80%/2x rule. A fill rate for a schema the
+dataset doesn't emit at all is skipped (leave that to `schema_entities`). Unlike
+zavod, `entity_count`, `schema_entities` and the country metrics count every
+entity, not only `Thing`s, so relationships such as `Directorship` can be bounded.
+
+To build anyway, pass `--allow-failed-assertions <dataset>` (repeat it for more
+datasets). The manifest lists the override under `overrides`, with the `min`
+assertions it let through.
+
+`release-build` also checks every entity reference (an entity-typed property, such
+as `Ownership:asset`) against the whole release, using the working database's
+resolver, which `release-publish` copies: a reference to an ID merged into an
+entity in the release resolves. It warns about references that point at no entity
+in the release, and at entities outside the property's range (an `Ownership:asset`
+pointing at a `Person`, not an `Asset`). These don't fail the build.
+
+Each dataset's entry in the release manifest records its `entity_count`, its
+assertion results (`bound`, `metric`, the schema, property or country, `threshold`,
+`value` and `passed`) and its `references`: how many were checked, then the
+`dangling` and `out_of_range` ones, counted by property (as written in the pack,
+e.g. `Ownership:asset`) and target schema, with up to five `source -> target`
+examples each.
+
+The checks run in DuckDB over the release pack, in the build's temporary directory
+(set `TMPDIR` where `/tmp` is a small RAM disk), and spill to disk past DuckDB's
+memory limit. Without `NOMENKLATURA_DUCKDB_MEMORY` (MB) and
+`NOMENKLATURA_DUCKDB_THREADS`, DuckDB may use about 80% of RAM and a thread per
+core; export them in the shell, as `.env` is read too late for them
+([#119](https://github.com/openlobbying/muckrake/issues/119)).
+
 `load` is atomic: every dataset in it is cleared and reloaded in a single
 transaction, so a load that fails partway leaves the previously loaded statements
 in place. A dataset with no statements pack is skipped with a warning, and its
@@ -299,6 +382,31 @@ in minutes. On SQLite, the published statements are cleared and rewritten row by
 row. One caveat: the resolver (deduplication decisions) is copied from the working
 database first, in its own transaction, so a publish that fails after that step
 leaves the previous statements with the current resolver.
+
+### Deleting old artifacts
+
+Every crawl keeps its statements pack, unit ledger and manifest under
+`MUCKRAKE_ARTIFACT_PATH`, and every release another pack, so the directory grows
+with each run. `artifact-prune` deletes the artifacts nothing needs any more:
+
+```bash
+uv run muckrake artifact-prune                    # list what it would delete
+uv run muckrake artifact-prune --yes              # delete it
+uv run muckrake -v artifact-prune --keep-runs 1   # and log why each run is kept
+```
+
+It keeps the published release, any release still building and the
+`--keep-releases` latest built ones (default 2), and every run those releases
+were built from. Of each dataset it keeps the `--keep-runs` latest runs
+(default 3), and, whatever their age, the latest successful or `partial` run
+(what `release-build` takes), the run the next crawl reads `first_seen` dates
+from, the latest crawl (for `--retry-failed`) and any run still marked
+`running`. muckrake can't tell a running crawl from one that was killed, so it
+lists those for you to check. Without `--yes` it only lists what it would delete
+and how much space that frees. It deletes only files recorded in the working
+database: the runs and releases stay there, with their artifacts marked
+deleted, so `load --run-id` and `release-publish` of a pruned one fail with "has
+no statements artifact".
 
 ### Using Postgres
 

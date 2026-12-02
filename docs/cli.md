@@ -44,6 +44,9 @@ Build releases:
   release-list     List recent releases and their statuses.
   release-publish  Publish a built release into the read-only serving database.
 
+Manage storage:
+  artifact-prune  Delete the artifacts of old dataset runs and releases.
+
 Load to database:
   load    Load statements into the database.
   export  Export entities to FtM JSON.
@@ -251,9 +254,18 @@ Usage: muckrake release-build [OPTIONS] [DATASET_NAME]...
 
   Build an immutable release artifact from dataset runs.
 
+  Each dataset's statements are checked against the `assertions:` in its config, and
+  entity references are checked against the release. A failed `min` assertion fails the
+  build; failed `max` assertions and broken references are logged and recorded in the
+  release manifest.
+
 Options:
-  --notes TEXT  Optional release notes
-  --help        Show this message and exit.
+  --notes TEXT                    Optional release notes
+  --allow-failed-assertions DATASET
+                                  Build even if DATASET fails a `min` assertion; the
+                                  manifest records the override. Repeat for several
+                                  datasets.
+  --help                          Show this message and exit.
 ```
 
 ## `muckrake release-list`
@@ -277,6 +289,28 @@ Usage: muckrake release-publish [OPTIONS] RELEASE_ID
 
 Options:
   --help  Show this message and exit.
+```
+
+## `muckrake artifact-prune`
+
+```text
+Usage: muckrake artifact-prune [OPTIONS]
+
+  Delete the artifacts of old dataset runs and releases.
+
+  Lists what it would delete unless given --yes. Always kept: the published release,
+  releases still building, every run a kept release was built from, each dataset's
+  latest successful run, the run the next crawl reads first_seen dates from, its latest
+  crawl (for --retry-failed) and runs still running. The runs and releases stay in the
+  database, with their artifacts marked deleted.
+
+Options:
+  --keep-runs INTEGER RANGE      Latest runs of each dataset to keep, on top of those
+                                 always kept  [default: 3; x>=0]
+  --keep-releases INTEGER RANGE  Latest built or published releases to keep, on top of
+                                 the published one  [default: 2; x>=0]
+  --yes                          Delete; without it, only list
+  --help                         Show this message and exit.
 ```
 
 ## `muckrake load`
