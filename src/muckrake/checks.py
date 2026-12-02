@@ -285,6 +285,11 @@ def _load_statements(conn: Any, pack_path: Path) -> None:
     _create_pairs_table(conn, "typed_props", ("qname", "type"), typed)
 
     columns = ", ".join(f"'{name}': 'VARCHAR'" for name in PACK_COLUMNS)
+    # DuckDB guesses a CSV without auto-detection at a few dozen rows, so it would
+    # build the join's hash table from the pack, not from the thousand-odd
+    # typed properties, and run out of memory on a large pack. Keep the pack on
+    # the probe side.
+    conn.execute("SET disabled_optimizers = 'build_side_probe_side'")
     # Values are kept only where a check reads them, to keep the table small.
     conn.execute(
         f"""
@@ -302,6 +307,7 @@ def _load_statements(conn: Any, pack_path: Path) -> None:
         """,
         {"path": str(pack_path)},
     )
+    conn.execute("RESET disabled_optimizers")
 
 
 def _load_canonical_ids(conn: Any, linker: Linker[Any]) -> None:
@@ -321,16 +327,48 @@ def _create_pairs_table(
     )
 
 
+def _create_schemata_table(conn: Any, table: str, keys: tuple[str, ...], source: str) -> None:
+    """Create ``table`` with ``keys`` and ``schemata``: the distinct schemata of each
+    key in ``source`` (rows of ``keys`` and ``schema``), sorted and ``|``-joined.
+
+    An ordered ``string_agg`` over every entity runs out of memory on a large
+    pack: DuckDB keeps its per-group state in memory rather than spilling it. Nearly
+    every entity has one or two schemata, which ``min`` and ``max`` give (and they
+    spill), so only the few with more are aggregated as strings.
+    """
+    cols = ", ".join(keys)
+    conn.execute(
+        f"""
+        CREATE TABLE {table} AS
+        SELECT {cols},
+               CASE WHEN n = 1 THEN lo WHEN n = 2 THEN lo || '|' || hi END AS schemata
+        FROM (SELECT {cols}, min(schema) AS lo, max(schema) AS hi, count(*) AS n
+              FROM ({source}) GROUP BY {cols})
+        """
+    )
+    match = " AND ".join(f"t.{key} = m.{key}" for key in keys)
+    conn.execute(
+        f"""
+        UPDATE {table} AS t SET schemata = m.schemata
+        FROM (
+            SELECT {cols}, string_agg(schema, '|' ORDER BY schema) AS schemata
+            FROM ({source})
+            WHERE ({cols}) IN (SELECT ({cols}) FROM {table} WHERE schemata IS NULL)
+            GROUP BY {cols}
+        ) AS m
+        WHERE {match}
+        """
+    )
+
+
 def _dataset_stats(conn: Any) -> dict[str, DatasetStats]:
     # An entity's schemata, as one key: statements of one entity may name a
     # parent schema (LegalEntity) as well as the entity's own (Company).
-    conn.execute(
-        """
-        CREATE TABLE ents AS
-        SELECT dataset, entity_id, string_agg(schema, '|' ORDER BY schema) AS schemata
-        FROM (SELECT DISTINCT dataset, entity_id, schema FROM stmts)
-        GROUP BY dataset, entity_id
-        """
+    _create_schemata_table(
+        conn,
+        "ents",
+        ("dataset", "entity_id"),
+        "SELECT DISTINCT dataset, entity_id, schema FROM stmts",
     )
     stats: dict[str, DatasetStats] = {}
     conflicts: Counter[str] = Counter()
@@ -374,17 +412,15 @@ def _dataset_stats(conn: Any) -> dict[str, DatasetStats]:
 def _references(conn: Any) -> dict[str, ReferenceReport]:
     # Every entity in the release, under the ID it will be published as. A
     # reference resolves against the whole release, not only its own dataset.
-    conn.execute(
+    _create_schemata_table(
+        conn,
+        "targets",
+        ("id",),
         """
-        CREATE TABLE targets AS
-        SELECT id, string_agg(schema, '|' ORDER BY schema) AS schemata
-        FROM (
-            SELECT DISTINCT coalesce(c.canonical_id, s.entity_id) AS id, s.schema
-            FROM (SELECT DISTINCT entity_id, schema FROM stmts) AS s
-            LEFT JOIN canon AS c USING (entity_id)
-        )
-        GROUP BY id
-        """
+        SELECT DISTINCT coalesce(c.canonical_id, s.entity_id) AS id, s.schema
+        FROM (SELECT DISTINCT entity_id, schema FROM stmts) AS s
+        LEFT JOIN canon AS c USING (entity_id)
+        """,
     )
     # Each distinct reference counts once, however many times it was emitted.
     rows = conn.execute(

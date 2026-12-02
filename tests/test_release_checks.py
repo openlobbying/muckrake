@@ -279,3 +279,47 @@ def test_dangling_and_out_of_range_references_are_counted(
         "dangling": [],
         "out_of_range": [],
     }
+
+
+def test_run_checks_finds_the_common_schema_of_three_or_more(tmp_path):
+    # Most entities have one or two schemata; more take another path in the SQL.
+    pack = tmp_path / "statements.pack.csv"
+    config = tmp_path / "config.yml"
+    config.write_text(yaml.safe_dump({"name": "many", "title": "many"}))
+    with pack.open("w") as fh:
+        writer = PackStatementWriter(fh)
+        dataset = Dataset(config, writer)
+        for schema in ("LegalEntity", "Organization", "Company"):
+            entity = dataset.make(schema)
+            entity.id = "acme"
+            entity.add("name", "ACME")
+            dataset.emit(entity)
+        for schema in ("LegalEntity", "Organization", "Company", "Person"):
+            entity = dataset.make(schema)
+            entity.id = "both"
+            entity.add("name", "Both")
+            dataset.emit(entity)
+        for entity_id, asset in (("own-1", "acme"), ("own-2", "both")):
+            entity = dataset.make("Ownership")
+            entity.id = entity_id
+            entity.add("asset", asset)
+            dataset.emit(entity)
+        writer.close()
+
+    checks = run_checks(pack, tmp_path, Linker({}))
+    stats = checks.stats["many"]
+    assert stats.entity_count == 4
+    # `both` is a Person and a Company, so it has no schema to count under.
+    assert stats.schemata == {"Company": 1, "Ownership": 2}
+    assert stats.props[("Company", "name")] == 1
+    report = checks.references["many"]
+    assert report.dangling == []
+    assert [group.to_dict() for group in report.out_of_range] == [
+        {
+            "property": "Ownership:asset",
+            "range": "Asset",
+            "target_schema": "Company|LegalEntity|Organization|Person",
+            "count": 1,
+            "examples": ["own-2 -> both"],
+        }
+    ]
