@@ -8,6 +8,15 @@ version can change behaviour.
 
 ### Added
 
+- `Dataset.audit_data(record, ignore=[...])` records an "unmapped source field"
+  completeness warning for every non-empty field a crawler left in a record after
+  popping the ones it mapped (dotted paths for nested records).
+  `Dataset.assert_hash(source, expected)` compares the SHA-256 of text, bytes, a
+  file or an lxml element (optionally its text only) with the hash of a reviewed
+  version, and records a "source changed" warning, or raises `SourceChanged` with
+  `raise_exc=True`. `muckrake.strict.content_hash` computes the hash. A new guide,
+  [docs/strict-crawling.md](docs/strict-crawling.md), describes how to use them
+  ([Crawler helpers: audit unmapped source fields, and detect source changes](https://github.com/openlobbying/muckrake/issues/109)).
 - `artifact-prune` deletes the artifacts (packs, unit ledgers, manifests) of
   dataset runs and releases that nothing needs any more. It only lists them,
   with the space they take, unless given `--yes`. It keeps the published
@@ -33,7 +42,6 @@ version can change behaviour.
   `set(..., strict=False)` drop rejected values silently, for crawlers that use a
   type as a filter
   ([Log values that followthemoney's cleaning rejects](https://github.com/openlobbying/muckrake/issues/105)).
-
 - The artifact store refuses to write a storage key that already holds an
   artifact, even with the same content, and raises `ArtifactExistsError`
   (a `FileExistsError`). Artifacts were immutable only because keys come from
