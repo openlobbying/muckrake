@@ -15,6 +15,7 @@ from nomenklatura.cache import Cache
 from nomenklatura.db import Session, make_session
 from org_id import make_hashed_id, make_org_id
 
+from muckrake.entity import CrawlEntity
 from muckrake.extract.fetch import fetch_file, fetch_html, fetch_json, fetch_text
 from muckrake.settings import DATA_PATH, SQL_URI
 from muckrake.strict import HashSource, SourceChanged, content_hash, unmapped_fields
@@ -144,9 +145,14 @@ class Dataset:
             return None
         return self.lookups[lookup_name].match(value)
 
-    def make(self, schema: str) -> StatementEntity:
-        """Create an entity tied to this dataset."""
-        return StatementEntity(self.ftm, {"schema": schema})
+    def make(self, schema: str) -> CrawlEntity:
+        """Create an entity tied to this dataset.
+
+        Values the entity can't keep (rejected by their property type, or longer
+        than its ``max_length``) are recorded with ``warn_incomplete``; see
+        ``CrawlEntity``.
+        """
+        return CrawlEntity(self.ftm, {"schema": schema}, runner=self)
 
     def make_id(self, *parts: Any, reg_nr: Any | None = None, register: str | None = None) -> str:
         """Create a stable ID, preferring a structured org-id if reg_nr is provided."""

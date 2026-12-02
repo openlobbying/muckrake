@@ -248,10 +248,18 @@ def run_crawl(config_path: Path, output: str | None = None, retry_failed: bool =
 
     store = get_artifact_store()
     storage_prefix = make_storage_prefix(dataset_name, dataset_run.id)
-    pack_path = store.resolve_path(f"{storage_prefix}/statements.pack.csv")
-    pack_path.parent.mkdir(parents=True, exist_ok=True)
-    writer = PackStatementWriter(pack_path.open("w", encoding="utf-8"))
-    units = UnitLedger(store.resolve_path(f"{storage_prefix}/units.jsonl"), writer)
+    # Claim the run's artifact keys before writing: a key that's already taken
+    # (run IDs reused after the working database was reset) fails the run rather
+    # than overwriting another run's pack.
+    try:
+        pack_path = store.new_path(f"{storage_prefix}/statements.pack.csv")
+        ledger_path = store.new_path(f"{storage_prefix}/units.jsonl")
+        pack_fh = pack_path.open("x", encoding="utf-8")
+    except FileExistsError as exc:
+        finish_dataset_run(dataset_run.id, "failed", error_message=str(exc))
+        raise
+    writer = PackStatementWriter(pack_fh)
+    units = UnitLedger(ledger_path, writer)
 
     def finish(status: str, error_message: str | None = None) -> str:
         summary = units.summary()
