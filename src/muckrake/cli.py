@@ -616,10 +616,28 @@ def ner_import(path):
 @cli.command("release-build")
 @click.argument("dataset_name", nargs=-1, required=False)
 @click.option("--notes", help="Optional release notes")
-def release_build(dataset_name, notes):
-    """Build an immutable release artifact from dataset runs."""
+@click.option(
+    "--allow-failed-assertions",
+    "allow_failed_assertions",
+    multiple=True,
+    metavar="DATASET",
+    help="Build even if DATASET fails a `min` assertion; the manifest records the "
+    "override. Repeat for several datasets.",
+)
+def release_build(dataset_name, notes, allow_failed_assertions):
+    """Build an immutable release artifact from dataset runs.
+
+    Each dataset's statements are checked against the `assertions:` in its
+    config, and entity references are checked against the release. A failed
+    `min` assertion fails the build; failed `max` assertions and broken
+    references are logged and recorded in the release manifest.
+    """
     try:
-        release_id = run_release_build(dataset_name or None, notes=notes)
+        release_id = run_release_build(
+            dataset_name or None,
+            notes=notes,
+            allow_failed_assertions=allow_failed_assertions,
+        )
         click.echo(f"Built release {release_id}")
     except Exception as e:
         log.exception(e)

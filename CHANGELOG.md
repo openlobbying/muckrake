@@ -8,6 +8,16 @@ version can change behaviour.
 
 ### Added
 
+- `release-build` checks each dataset against an `assertions:` block in its
+  `config.yml`, in zavod's shape (`min`/`max` on `entity_count`,
+  `schema_entities`, `country_entities`, `countries`, `entities_with_prop` and
+  `property_fill_rate`). A failed `min` fails the build unless
+  `--allow-failed-assertions <dataset>` is passed; a failed `max` warns. It also
+  counts entity references that point at no entity in the release, or at one
+  outside the property's range, and warns about them. The release manifest
+  records each dataset's entity count, assertion results, reference counts with
+  examples, and any override
+  ([release-build: dataset assertions and reference checks](https://github.com/openlobbying/muckrake/issues/104)).
 - `Dataset.audit_data(record, ignore=[...])` records an "unmapped source field"
   completeness warning for every non-empty field a crawler left in a record after
   popping the ones it mapped (dotted paths for nested records).

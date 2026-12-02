@@ -3,3 +3,16 @@ name: hello
 prefix: hello
 title: Hello muckrake
 summary: Two companies and a director, defined inline in crawler.py.
+# Checked by `release-build` (see the README's "Release checks"): a failed `min`
+# fails the build, a failed `max` logs a warning. For a real source, set a
+# minimum about 80% of a healthy run and a maximum about twice it.
+assertions:
+  min:
+    schema_entities:
+      Company: 2
+      Directorship: 2
+    property_fill_rate:
+      Company:
+        registrationNumber: 1.0
+  max:
+    entity_count: 10
