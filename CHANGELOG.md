@@ -6,6 +6,19 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- `dedupe-edges` compares each edge with the latest end date of the edges chained
+  before it, not only the last one's, so an edge inside a longer one is merged
+  ([#149](https://github.com/openlobbying/muckrake/issues/149)).
+- `dedupe-edges` reads edges as crawled rather than merged by earlier runs, so an
+  edge crawled later joins the cluster it follows on from, as it would in a single
+  run. Its log and `--dry-run` count only new merges
+  ([#149](https://github.com/openlobbying/muckrake/issues/149)).
+- `dedupe-edges` merges two open-ended edges with the same start date, as it already
+  did an open-ended and a closed one
+  ([#150](https://github.com/openlobbying/muckrake/issues/150)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster

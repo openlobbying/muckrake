@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterator
 from datetime import date
 from pathlib import Path
@@ -148,7 +149,6 @@ def test_an_edge_record_uses_canonical_ends_the_normalised_role_and_whole_months
 
 
 def test_an_edge_with_several_start_dates_starts_at_the_earliest(resolver: Resolver) -> None:
-    # Which end date to take is muckrake#149's question, so it isn't pinned here.
     edge = _edge("Representation", agent="a", client="c", startDate=["2020-05-01", "2020-01-01"])
     record = _extract_edge_record(edge, resolver)
     assert record is not None
@@ -222,10 +222,6 @@ def test_edges_without_enough_dates_do_not_merge(
     assert not _is_mergeable(_record("e1", *first), _record("e2", *second), 1)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="muckrake#150: two open-ended edges from the same start are not merged",
-)
 def test_two_open_ended_edges_from_the_same_start_merge() -> None:
     assert _is_mergeable(_record("e1", "2020-01-01"), _record("e2", "2020-01-01"), 1)
 
@@ -271,17 +267,35 @@ def test_identical_edges_cluster() -> None:
     assert _ids(_build_clusters(records, max_gap_days=0)) == [["e0", "e1", "e2"]]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="muckrake#149: a chain is compared with its last edge, not its latest end",
-)
 def test_an_edge_inside_a_longer_one_joins_its_cluster() -> None:
+    # Each edge is compared with the latest end so far (31 Dec), not only with
+    # the edge before it (29 Feb).
     records = [
         _record("year", "2020-01-01", "2020-12-31"),
         _record("february", "2020-02-01", "2020-02-29"),
         _record("june", "2020-06-01", "2020-06-30"),  # inside "year", long after "february"
     ]
     assert _ids(_build_clusters(records, max_gap_days=1)) == [["year", "february", "june"]]
+
+
+def test_open_ended_edges_from_one_start_cluster_with_a_closed_one() -> None:
+    records = [
+        _record("open-1", "2020-01-01"),
+        _record("closed", "2020-01-01", "2020-06-30"),
+        _record("open-2", "2020-01-01"),
+    ]
+    assert _ids(_build_clusters(records, max_gap_days=1)) == [["closed", "open-1", "open-2"]]
+
+
+def test_an_open_ended_edge_ends_its_chain_for_edges_that_start_later() -> None:
+    # Its end is unknown, so there is no gap to measure: the edge that follows the
+    # closed one is not merged once an open-ended one has joined.
+    records = [
+        _record("closed", "2020-01-01", "2020-06-30"),
+        _record("open", "2020-01-01"),
+        _record("next", "2020-07-01", "2020-12-31"),
+    ]
+    assert _ids(_build_clusters(records, max_gap_days=1)) == [["closed", "open"]]
 
 
 # run_dedupe_edges, end to end: needs LevelDB (plyvel).
@@ -399,10 +413,6 @@ def test_dedupe_edges_refuses_a_negative_gap_and_an_unknown_dataset(
         run_dedupe_edges("no-such-dataset")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="muckrake#149: a merged edge's period ends at its earliest end date",
-)
 def test_a_new_edge_joins_a_cluster_merged_by_an_earlier_run(
     make_dataset: Callable[..., Any],
 ) -> None:
@@ -415,12 +425,29 @@ def test_a_new_edge_joins_a_cluster_merged_by_an_earlier_run(
         ]
     )
     run_dedupe_edges()
-    # The next crawl adds the following half-year. Run once with all three edges,
-    # dedupe-edges chains them; run again with the first two already merged, the
-    # merged edge ends on 30 June and the new one is too far from it.
+    # The next crawl adds the following half-year. Read as one merged edge, the
+    # first two would end on 30 June (their first end date), too far from it.
     make_dataset([_representation("rep-2021", "agent", "client", "2021-01-01", "2021-06-30")])
     try:
         run_dedupe_edges()
         assert _edge_dedupe_merged() == {"rep-h1", "rep-h2", "rep-2021"}
     finally:
         _clear_resolver()
+
+
+def test_a_second_run_over_the_same_edges_judges_nothing_new(
+    edge_datasets: tuple[str, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    with open_resolver() as resolver:
+        resolver.decide("one-agent", "two-agent", Judgement.POSITIVE, user="test")
+    run_dedupe_edges()
+    with open_resolver() as resolver:
+        before = {(e.source.id, e.target.id) for e in resolver.all_edges()}
+
+    with caplog.at_level(logging.INFO, logger="muckrake.dedupe.dedupe_edges"):
+        run_dedupe_edges(dry_run=True)
+    assert "0 clusters would be merged" in caplog.text
+    run_dedupe_edges()
+
+    with open_resolver() as resolver:
+        assert {(e.source.id, e.target.id) for e in resolver.all_edges()} == before
