@@ -6,6 +6,13 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- The cluster web review no longer replaces a judgement made elsewhere (the
+  `dedupe` TUI, an import, xref) while the cluster was locked: judging such a
+  pair is refused, and the reviewer's queue drops it, as the pair review does
+  ([#151](https://github.com/openlobbying/muckrake/issues/151)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster
