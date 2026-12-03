@@ -6,6 +6,13 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- `.env` is loaded when `muckrake` is imported, before followthemoney and
+  nomenklatura read their settings, so `NOMENKLATURA_*` variables (such as
+  `NOMENKLATURA_DUCKDB_MEMORY`) and `MUCKRAKE_FTM_SCHEMA_PATHS` set there now take
+  effect ([#119](https://github.com/openlobbying/muckrake/issues/119)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster
