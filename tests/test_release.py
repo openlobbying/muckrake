@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 from nomenklatura.db import get_engine
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
 
 from muckrake import settings
 from muckrake.artifacts import get_artifact_store
@@ -62,6 +63,45 @@ def test_release_build_then_publish_copies_statements(make_dataset):
     assert len(published) == 1
     assert published[0].schema.name == "Company"
     assert published[0].get("name") == ["ACME Ltd"]
+
+
+def test_release_records_build_and_publish_timings(make_dataset):
+    name, pack_path = make_dataset([{"schema": "Company", "properties": {"name": ["ACME Ltd"]}}])
+    _register_successful_run(name, pack_path)
+    release_id = run_release_build([name])
+
+    built = get_release(release_id)
+    assert built.built_at is not None and built.published_at is None
+    timings = json.loads(built.stats_json)["timings"]
+    assert set(timings) == {"build"}
+    assert {"ner_plan", "write_pack", "checks", "store_pack", "total"} == set(timings["build"])
+
+    run_release_publish(release_id)
+    published = get_release(release_id)
+    # Publishing moves finished_at on, but the build time stays.
+    assert published.built_at == built.built_at
+    assert published.finished_at != built.finished_at
+    timings = json.loads(published.stats_json)["timings"]
+    assert set(timings) == {"build", "publish"}
+    assert {"copy_resolver", "write", "search_view", "total"} == set(timings["publish"])
+
+
+def test_init_database_adds_release_columns(tmp_path):
+    """A releases table made before built_at and stats_json gets them."""
+    uri = f"sqlite:///{tmp_path / 'old.db'}"
+    engine = get_engine(uri)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """CREATE TABLE releases (
+                    id INTEGER PRIMARY KEY, status VARCHAR NOT NULL, triggered_by VARCHAR,
+                    code_version VARCHAR, notes TEXT, error_message TEXT,
+                    created_at VARCHAR NOT NULL, finished_at VARCHAR, published_at VARCHAR)"""
+            )
+        )
+    init_database(uri)
+    columns = {column["name"] for column in inspect(engine).get_columns("releases")}
+    assert {"built_at", "stats_json"} <= columns
 
 
 def test_publish_indexes_references_and_identifiers(make_dataset):
@@ -157,3 +197,59 @@ def test_artifacts_over_2_gib_are_recorded():
         size_bytes=3_082_170_143,
     )
     finish_dataset_run(run.id, "succeeded")
+
+
+def _release_pack(release_id: int) -> Path:
+    from muckrake.release import get_release_artifact
+
+    artifact = get_release_artifact(release_id, artifact_type="statements_pack")
+    assert artifact is not None
+    return get_artifact_store().resolve_path(artifact["storage_key"])
+
+
+def test_release_pack_is_its_inputs_end_to_end(make_dataset):
+    # Without NER replacements nothing changes, so the packs are copied, not
+    # parsed and written again: one header, then each pack's rows as they are.
+    first, first_pack = make_dataset([{"schema": "Company", "properties": {"name": ["ACME Ltd"]}}])
+    second, second_pack = make_dataset([{"schema": "Person", "properties": {"name": ["Jane Doe"]}}])
+    _register_successful_run(first, first_pack)
+    _register_successful_run(second, second_pack)
+
+    release_id = run_release_build([first, second])
+
+    header, *first_rows = first_pack.read_text().splitlines()
+    _, *second_rows = second_pack.read_text().splitlines()
+    assert _release_pack(release_id).read_text().splitlines() == [
+        header,
+        *first_rows,
+        *second_rows,
+    ]
+    # Written inside the artifact store and moved into place, not in /tmp.
+    assert list((get_artifact_store().root / "tmp").iterdir()) == []
+    run_release_publish(release_id)
+    assert {e.caption for e in _published_entities(first) + _published_entities(second)} == {
+        "ACME Ltd",
+        "Jane Doe",
+    }
+
+
+def test_release_build_rejects_a_pack_with_another_header(make_dataset, monkeypatch):
+    import muckrake.release as release_module
+
+    # Other tests' approved NER candidates stay in the working database, and
+    # would have the build read the pack for a plan before copying it.
+    monkeypatch.setattr(release_module, "load_approved_candidates", lambda: {})
+    name, pack_path = make_dataset([{"schema": "Company", "properties": {"name": ["ACME Ltd"]}}])
+    pack_path.write_text("entity_id,prop,value\nacme,Company:name,ACME Ltd\n")
+    _register_successful_run(name, pack_path)
+
+    with pytest.raises(ValueError, match="expected header"):
+        run_release_build([name])
+    assert list_releases(limit=1)[0].status == "failed"
+    assert list((get_artifact_store().root / "tmp").iterdir()) == []
+
+
+def test_replacement_plan_without_candidates_reads_nothing(tmp_path):
+    from muckrake.extract.ner.materialize import build_replacement_plan
+
+    assert build_replacement_plan(tmp_path / "missing.pack.csv", {}) == {}

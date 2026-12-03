@@ -6,13 +6,15 @@ provides one); the rest of the suite uses SQLite.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
 import pytest
+from followthemoney.statement import Statement
 from followthemoney.statement.serialize import PackStatementWriter
-from nomenklatura.db import get_engine
-from sqlalchemy import text
+from nomenklatura.db import get_engine, make_statement_table
+from sqlalchemy import MetaData, text
 from test_release import _register_successful_run
 
 import muckrake.release as release_module
@@ -96,6 +98,52 @@ def test_repeated_statements_resolve_like_an_upsert(make_dataset, published_post
     assert rows == [("Organization",)]
 
 
+def test_repeated_statements_keep_the_first_first_seen(
+    make_dataset, published_postgres, monkeypatch
+):
+    # PackStatementWriter drops repeats within a batch, so they reach publish
+    # only from different batches. Write the pack's rows directly, and make the
+    # build's writer flush after every statement.
+    monkeypatch.setattr("followthemoney.statement.serialize.CSV_BATCH", 1)
+    name, _ = make_dataset(write_pack=False)
+    pack_path = get_dataset_path(name) / "statements.pack.csv"
+    pack_path.parent.mkdir(parents=True, exist_ok=True)
+    stmt = Statement(
+        entity_id="acme", prop="name", schema="Company", value="ACME Ltd", dataset=name
+    )
+    header = (
+        "entity_id,prop,value,dataset,lang,original_value,origin,external,first_seen,last_seen,id"
+    )
+    row = f"acme,Company:name,ACME Ltd,{name},,,,,{{seen}},{{seen}},{stmt.id}"
+    pack_path.write_text(
+        "\n".join(
+            [header, row.format(seen="2020-01-01T00:00:00"), row.format(seen="2024-06-01T00:00:00")]
+        )
+        + "\n"
+    )
+
+    _publish(name, pack_path)
+
+    rows = _query("SELECT first_seen::text, last_seen::text FROM statement")
+    assert rows == [("2020-01-01 00:00:00", "2024-06-01 00:00:00")]
+
+
+def test_publish_builds_every_index_and_analyses(make_dataset, published_postgres):
+    name, pack_path = make_dataset([{"schema": "Company", "properties": {"name": ["ACME Ltd"]}}])
+    _publish(name, pack_path)
+
+    declared = {index.name for index in make_statement_table(MetaData()).indexes}
+    indexes = {
+        row[0] for row in _query("SELECT indexname FROM pg_indexes WHERE tablename = 'statement'")
+    }
+    assert indexes == declared | {"statement_pkey", "ix_statement_value_identifier"}
+    # Analysed before the swap, so the planner has statistics from the start.
+    analysed = _query(
+        "SELECT relname, reltuples FROM pg_class WHERE relname IN ('statement', 'entity_search')"
+    )
+    assert [name for name, rows in sorted(analysed) if rows > 0] == ["entity_search", "statement"]
+
+
 def test_statements_are_stored_by_entity(make_dataset, published_postgres):
     # An entity's statements should sit together in the table, not in the
     # hash order of their IDs, so reading one entity reads a few pages.
@@ -161,6 +209,45 @@ def test_search_matches_through_the_trigram_operators(make_dataset, published_po
     assert names("nothing like it") == []
 
 
+def test_search_pages_do_not_repeat_tied_results(make_dataset, published_postgres):
+    # Same name, so every sort key but the ID is the same.
+    ids = [f"company-{i:03}" for i in range(200)]
+    name, pack_path = make_dataset(
+        [{"schema": "Company", "id": id, "properties": {"name": ["ACME Ltd"]}} for id in ids]
+    )
+    _publish(name, pack_path)
+    search_postgres_ready.cache_clear()
+
+    found = []
+    for offset in range(0, len(ids), 20):
+        response = search_entities("acme", ["Company"], 20, offset, uri=POSTGRES_URL)
+        found.extend(row["id"] for row in response.results)
+    assert found == ids
+
+
+def test_publish_times_each_postgres_phase(make_dataset, published_postgres):
+    name, pack_path = make_dataset([{"schema": "Company", "properties": {"name": ["ACME Ltd"]}}])
+    _register_successful_run(name, pack_path)
+    release_id = run_release_build([name])
+    run_release_publish(release_id)
+
+    release = release_module.get_release(release_id)
+    assert release is not None and release.stats_json is not None
+    phases = set(json.loads(release.stats_json)["timings"]["publish"])
+    assert phases == {
+        "copy_resolver",
+        "copy",
+        "insert",
+        "indexes",
+        "identifier_index",
+        "search_view",
+        "analyze",
+        "swap",
+        "commit",
+        "total",
+    }
+
+
 def test_init_database_widens_artifact_sizes(monkeypatch):
     """Tables made when size_bytes was INTEGER are altered to BIGINT."""
     assert POSTGRES_URL is not None
@@ -186,3 +273,25 @@ def test_init_database_widens_artifact_sizes(monkeypatch):
         )
     )
     assert types == {"release_artifacts": "bigint", "dataset_run_artifacts": "bigint"}
+
+
+def test_load_analyses_on_postgres(make_dataset, published_postgres, monkeypatch):
+    import muckrake.load as load_module
+    from muckrake.store import get_sql_store as real_get_sql_store
+
+    # Load into the throwaway Postgres database instead of the SQLite one.
+    monkeypatch.setattr(
+        load_module,
+        "get_sql_store",
+        lambda names: real_get_sql_store(names, uri=published_postgres),
+    )
+    name, _ = make_dataset([{"schema": "Company", "properties": {"name": ["ACME Ltd"]}}])
+    load_module.run_load(name)
+    load_module.run_load(name)
+
+    # Analysed, not vacuumed: autovacuum reclaims the rows the reload replaced.
+    [(live, analysed, vacuumed)] = _query(
+        "SELECT n_live_tup, last_analyze IS NOT NULL, last_vacuum IS NOT NULL "
+        "FROM pg_stat_user_tables WHERE relname = 'statement'"
+    )
+    assert (live, analysed, vacuumed) == (2, True, False)

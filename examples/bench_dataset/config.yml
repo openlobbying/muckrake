@@ -1,0 +1,6 @@
+# A generated corpus for benchmarking the pipeline: no network access. Its size
+# is set by BENCH_COMPANIES (default 10000, about 34 statements per company).
+name: bench
+prefix: bench
+title: Benchmark corpus
+summary: Generated companies, people, directorships, ownerships and contracts.

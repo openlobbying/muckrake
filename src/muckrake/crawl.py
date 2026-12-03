@@ -20,6 +20,7 @@ from muckrake.runs import (
     record_dataset_run_artifact,
 )
 from muckrake.timestamps import FirstSeen
+from muckrake.timing import PhaseTimer
 from muckrake.units import UnitLedger, UnitRecord, read_ledger
 
 log = logging.getLogger(__name__)
@@ -211,13 +212,15 @@ def run_crawl(config_path: Path, output: str | None = None, retry_failed: bool =
     output_path = Path(output) if output else get_dataset_path(dataset_name) / "statements.pack.csv"
     retry_source = find_retry_source(dataset_name) if retry_failed else None
 
+    timer = PhaseTimer(f"crawl {dataset_name}")
     previous_artifact = get_latest_successful_artifact(dataset_name)
     previous_path = (
         get_artifact_store().resolve_path(previous_artifact.storage_key)
         if previous_artifact is not None
         else output_path
     )
-    timestamps = load_timestamps(previous_path)
+    with timer.phase("load_timestamps"):
+        timestamps = load_timestamps(previous_path)
 
     dataset_run = create_dataset_run(
         dataset_name=dataset_name,
@@ -232,9 +235,12 @@ def run_crawl(config_path: Path, output: str | None = None, retry_failed: bool =
         units = UnitLedger(None)
         stream_ds = Dataset(config_path, writer, timestamps=timestamps, units=units)
         try:
-            execute_crawler(config_path, stream_ds)
+            with timer.phase("crawler"):
+                execute_crawler(config_path, stream_ds)
         except Exception as exc:
-            finish_dataset_run(dataset_run.id, "failed", error_message=str(exc))
+            finish_dataset_run(
+                dataset_run.id, "failed", error_message=str(exc), stats={"timings": timer.stats()}
+            )
             raise
         finally:
             stream_ds.close()
@@ -242,43 +248,65 @@ def run_crawl(config_path: Path, output: str | None = None, retry_failed: bool =
         summary = units.summary()
         log_unit_summary(dataset_name, summary)
         status = "partial" if units.incomplete else "succeeded"
-        stats = {"units": summary, "completeness_warnings": units.all_warnings()}
+        stats = {
+            "units": summary,
+            "completeness_warnings": units.all_warnings(),
+            "timings": timer.stats(),
+        }
         finish_dataset_run(dataset_run.id, status, stats=stats)
         return
 
     store = get_artifact_store()
     storage_prefix = make_storage_prefix(dataset_name, dataset_run.id)
-    pack_path = store.resolve_path(f"{storage_prefix}/statements.pack.csv")
-    pack_path.parent.mkdir(parents=True, exist_ok=True)
-    writer = PackStatementWriter(pack_path.open("w", encoding="utf-8"))
-    units = UnitLedger(store.resolve_path(f"{storage_prefix}/units.jsonl"), writer)
+    # Claim the run's artifact keys before writing: a key that's already taken
+    # (run IDs reused after the working database was reset) fails the run rather
+    # than overwriting another run's pack.
+    try:
+        pack_path = store.new_path(f"{storage_prefix}/statements.pack.csv")
+        ledger_path = store.new_path(f"{storage_prefix}/units.jsonl")
+        pack_fh = pack_path.open("x", encoding="utf-8")
+    except FileExistsError as exc:
+        finish_dataset_run(dataset_run.id, "failed", error_message=str(exc))
+        raise
+    writer = PackStatementWriter(pack_fh)
+    units = UnitLedger(ledger_path, writer)
 
     def finish(status: str, error_message: str | None = None) -> str:
         summary = units.summary()
         log_unit_summary(dataset_name, summary)
-        pack_key = record_run_artifacts(
-            store,
-            dataset_run.id,
-            dataset_name,
-            storage_prefix,
-            status,
-            dataset_run.code_version,
-            dataset_run.config_version,
-        )
-        finish_dataset_run(
-            dataset_run.id,
-            status,
-            error_message=error_message,
-            stats={
-                "output_path": output_path.as_posix(),
-                "statements_artifact_key": pack_key,
-                "previous_artifact_key": (
-                    previous_artifact.storage_key if previous_artifact is not None else None
-                ),
-                "units": summary,
-                "completeness_warnings": units.all_warnings(),
-            },
-        )
+        with timer.phase("record_artifacts"):
+            pack_key = record_run_artifacts(
+                store,
+                dataset_run.id,
+                dataset_name,
+                storage_prefix,
+                status,
+                dataset_run.code_version,
+                dataset_run.config_version,
+            )
+        try:
+            # Mirror a usable run's pack to the dataset's latest path. The run is
+            # recorded even if this fails, as it was before the copy was timed.
+            if status != "failed":
+                with timer.phase("copy_output"):
+                    output_path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(pack_path, output_path)
+        finally:
+            finish_dataset_run(
+                dataset_run.id,
+                status,
+                error_message=error_message,
+                stats={
+                    "output_path": output_path.as_posix(),
+                    "statements_artifact_key": pack_key,
+                    "previous_artifact_key": (
+                        previous_artifact.storage_key if previous_artifact is not None else None
+                    ),
+                    "units": summary,
+                    "completeness_warnings": units.all_warnings(),
+                    "timings": timer.stats(),
+                },
+            )
         return pack_key
 
     ds: Dataset | None = None
@@ -286,7 +314,8 @@ def run_crawl(config_path: Path, output: str | None = None, retry_failed: bool =
         ds = Dataset(config_path, writer, timestamps=timestamps, units=units)
         if retry_source is not None:
             units.carry_over(*retry_source)
-        execute_crawler(config_path, ds)
+        with timer.phase("crawler"):
+            execute_crawler(config_path, ds)
     except BaseException as exc:
         # Includes KeyboardInterrupt: keep whatever completed for --retry-failed.
         if ds is not None:
@@ -301,8 +330,6 @@ def run_crawl(config_path: Path, output: str | None = None, retry_failed: bool =
     units.close()
     status = "partial" if units.incomplete else "succeeded"
     finish(status)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(pack_path, output_path)
     log.info(
         "Crawl %s: %s -> %s (run_id=%s)",
         status,

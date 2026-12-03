@@ -1,6 +1,8 @@
 import logging
 from pathlib import Path
 
+from sqlalchemy import text
+
 from muckrake.artifacts import get_artifact_store
 from muckrake.dataset import find_datasets, get_dataset_path, load_config
 from muckrake.extract.ner.materialize import iter_dataset_statements
@@ -59,5 +61,14 @@ def run_load(dataset_name: str | None = None, run_id: int | None = None):
     with store.writer() as writer:
         for ds_name in dataset_names:
             load_dataset_statements(ds_name, writer, run_id=run_id)
+
+    if store.engine.dialect.name == "postgresql":
+        # Analyse so xref and dedupe plan their queries on the new rows. Not VACUUM:
+        # with dead rows it scans every index of the whole table, about 45 s on 12M
+        # statements even after loading a small dataset, and autovacuum reclaims
+        # the rows a reload deleted anyway. ANALYZE samples rows, so it takes seconds.
+        log.info("Analysing the statement table...")
+        with store.engine.begin() as conn:
+            conn.execute(text(f'ANALYZE "{store.table.name}"'))
 
     refresh_search_index()
