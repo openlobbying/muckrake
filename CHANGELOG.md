@@ -6,6 +6,13 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Changed
+
+- `load <dataset>` fails when the dataset doesn't exist or has no statements pack,
+  instead of logging and exiting 0. `load` without a name still skips datasets
+  without a pack, with a warning
+  ([#29](https://github.com/openlobbying/muckrake/issues/29)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster

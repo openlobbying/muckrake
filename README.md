@@ -369,9 +369,11 @@ core; export them in the shell, as `.env` is read too late for them
 
 `load` is atomic: every dataset in it is cleared and reloaded in a single
 transaction, so a load that fails partway leaves the previously loaded statements
-in place. A dataset with no statements pack is skipped with a warning, and its
-loaded statements are kept. `load <dataset> --run-id N` loads a specific
-immutable crawl run instead of the latest.
+in place. `load <dataset>` fails when the dataset doesn't exist or has no
+statements pack, which usually means its crawl produced nothing. `load` without
+a name skips a dataset with no pack (configured but never crawled) with a
+warning, and keeps its loaded statements. `load <dataset> --run-id N` loads a
+specific immutable crawl run instead of the latest.
 
 Publishing writes the release's statements in a single transaction, so readers
 keep seeing the previous release until it commits, and a failure leaves the
