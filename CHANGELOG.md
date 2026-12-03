@@ -6,6 +6,12 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- `Dataset.run_time` no longer uses the deprecated `datetime.utcnow()`, which
+  warned once per dataset made. The value is the same naive UTC time
+  ([#144](https://github.com/openlobbying/muckrake/issues/144)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster
