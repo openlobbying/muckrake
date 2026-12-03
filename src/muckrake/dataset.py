@@ -320,11 +320,17 @@ class Dataset:
         self.warn_incomplete("source changed", expected=expected, actual=actual, **context)
         return False
 
-    def fetch_resource(self, name: str, url: str, **kwargs: Any):
-        """Standard file downloader for datasets."""
+    def fetch_resource(self, name: str, url: str, cache_days: int | None = None, **kwargs: Any):
+        """Download a file into the dataset's ``resources/`` folder, or reuse it.
+
+        Without ``cache_days`` a downloaded file is kept for ever, so pass it for
+        a URL whose content changes; see ``fetch_file``.
+        """
 
         try:
-            return fetch_file(url, name, data_path=self.resources_path, **kwargs)
+            return fetch_file(
+                url, name, data_path=self.resources_path, cache_days=cache_days, **kwargs
+            )
         except Exception as e:
             self.log.error(f"Failed to fetch resource {url}: {e}")
             raise

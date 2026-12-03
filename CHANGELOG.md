@@ -6,6 +6,23 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `dataset.fetch_resource` and `fetch_file` take `cache_days`: a file older than
+  that is downloaded again. Without it, a file is kept for ever, as before, so
+  pass it wherever a URL's content changes
+  ([#41](https://github.com/openlobbying/muckrake/issues/41)).
+- `MUCKRAKE_CACHE_MAX_AGE_DAYS` lengthens every fetcher's `cache_days` to at least
+  that many days, to re-run crawls from an old cache while developing. It never
+  shortens a window or caches what a crawler doesn't
+  ([#39](https://github.com/openlobbying/muckrake/issues/39)).
+
+### Fixed
+
+- A failed `fetch_resource` download no longer leaves a truncated file that later
+  crawls take for the whole one: the file is written beside its place and moved
+  in when complete.
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster
