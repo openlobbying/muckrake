@@ -53,13 +53,19 @@ def _clone_statement(stmt: Statement, value: str) -> Statement:
     )
 
 
-def load_approved_candidates() -> dict[tuple[str, str], dict]:
+def load_approved_candidates() -> dict[str, dict[tuple[str, str], dict]]:
+    """Approved extractions by dataset, then by ``(property, value fingerprint)``.
+
+    A candidate applies only to the dataset it was approved for: the same text in
+    another dataset may name other things, and needs its own review.
+    """
     try:
         conn = get_connection()
         rows = conn.execute(
             text(
                 """
             SELECT
+                dataset,
                 property_name,
                 fingerprint,
                 extraction_json
@@ -72,14 +78,15 @@ def load_approved_candidates() -> dict[tuple[str, str], dict]:
     except Exception:
         return {}
 
-    out: dict[tuple[str, str], dict] = {}
+    out: dict[str, dict[tuple[str, str], dict]] = {}
     for row in rows:
         mapping = row._mapping
+        approved = out.setdefault(mapping["dataset"], {})
         key = (mapping["property_name"], mapping["fingerprint"])
-        if key in out:
+        if key in approved:
             continue
         try:
-            out[key] = json.loads(mapping["extraction_json"])
+            approved[key] = json.loads(mapping["extraction_json"])
         except json.JSONDecodeError:
             log.warning(
                 "Invalid extraction JSON for %s:%s",
@@ -255,10 +262,13 @@ def iter_transformed_statements(
 
 
 def plan_replacements(
-    dataset_name: str, pack_path: Path, candidates: dict[tuple[str, str], dict]
+    dataset_name: str, pack_path: Path, candidates: dict[str, dict[tuple[str, str], dict]]
 ) -> dict[str, list[tuple[str, str, dict[str, list[str]]]]]:
-    """The approved NER replacements that apply to a dataset's pack."""
-    replacements = build_replacement_plan(pack_path, candidates)
+    """The approved NER replacements that apply to a dataset's pack.
+
+    ``candidates`` is ``load_approved_candidates()``: only this dataset's apply.
+    """
+    replacements = build_replacement_plan(pack_path, candidates.get(dataset_name, {}))
     if replacements:
         log.info(
             "Applying NER replacements for %s entities in %s",

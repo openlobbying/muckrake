@@ -6,6 +6,12 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- An approved NER split applies only to the dataset it was approved for. It used
+  to rewrite the same text in every dataset's statements at `load`, `xref` and
+  `release-build` ([#26](https://github.com/openlobbying/muckrake/issues/26)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster
