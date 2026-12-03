@@ -63,11 +63,12 @@ def run_load(dataset_name: str | None = None, run_id: int | None = None):
             load_dataset_statements(ds_name, writer, run_id=run_id)
 
     if store.engine.dialect.name == "postgresql":
-        # Reloading deletes every row it replaces. Vacuum so their space is reused
-        # by the next load, and analyse so xref and dedupe plan their queries on
-        # the new rows. VACUUM can't run inside a transaction.
-        log.info("Vacuuming and analysing the statement table...")
-        with store.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-            conn.execute(text(f'VACUUM (ANALYZE) "{store.table.name}"'))
+        # Analyse so xref and dedupe plan their queries on the new rows. Not VACUUM:
+        # with dead rows it scans every index of the whole table, about 45 s on 12M
+        # statements even after loading a small dataset, and autovacuum reclaims
+        # the rows a reload deleted anyway. ANALYZE samples rows, so it takes seconds.
+        log.info("Analysing the statement table...")
+        with store.engine.begin() as conn:
+            conn.execute(text(f'ANALYZE "{store.table.name}"'))
 
     refresh_search_index()

@@ -6,6 +6,17 @@ version can change behaviour.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-02
+
+Crawler checks, observations, release assertions, artifact pruning, and faster
+release-build and publish. Two changes can alter what an existing project sees:
+entities from `Dataset.make` now report values their type rejects or that are too
+long, so a crawler that passed until now may finish `partial`; and the artifact
+store refuses to overwrite a key, so a reset working database with a kept
+`MUCKRAKE_ARTIFACT_PATH` fails a crawl or `release-build` instead of overwriting
+old packs. New columns and the `observations` table are added to existing
+databases on start-up.
+
 ### Added
 
 - An example `bench` dataset (`examples/bench_dataset/`) that generates a corpus of
@@ -68,8 +79,9 @@ version can change behaviour.
 - `release-build` writes the release pack in a temporary directory inside the artifact
   store and moves it into place, instead of writing it to the system's temporary directory
   (which may be a small RAM disk) and copying it (#80).
-- `load` on Postgres runs `VACUUM (ANALYZE)` on the statement table after reloading, so
-  the space of the rows it replaced is reused and xref and dedupe get fresh statistics.
+- `load` on Postgres runs `ANALYZE` on the statement table after reloading, so xref and
+  dedupe plan their queries on fresh statistics. Autovacuum reclaims the rows a reload
+  replaced.
 - `release-publish` on Postgres fills the new `statement` table before it has a primary
   key or indexes and builds them afterwards, and deduplicates and orders the rows in one
   sort instead of two. On a generated 30M-statement corpus with Postgres's default
@@ -441,7 +453,8 @@ extraction runs at full scale with its paid results kept.
 See the [GitHub releases](https://github.com/openlobbying/muckrake/releases) for
 0.2.1 and before.
 
-[Unreleased]: https://github.com/openlobbying/muckrake/compare/v0.6.1...develop
+[Unreleased]: https://github.com/openlobbying/muckrake/compare/v0.7.0...develop
+[0.7.0]: https://github.com/openlobbying/muckrake/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/openlobbying/muckrake/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/openlobbying/muckrake/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/openlobbying/muckrake/compare/v0.5.0...v0.5.1
