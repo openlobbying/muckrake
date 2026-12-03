@@ -13,7 +13,7 @@ from followthemoney.statement import Statement
 
 from muckrake.crawl import run_crawl
 from muckrake.dataset import Dataset
-from muckrake.entity import REJECTED, TOO_LONG
+from muckrake.entity import LOOKUP, REJECTED, TOO_LONG
 from muckrake.runs import get_latest_crawl_run
 
 
@@ -162,3 +162,47 @@ def test_rejected_value_makes_the_run_partial(
     assert stats["units"]["warnings_by_reason"] == {REJECTED: 1}
     (warning,) = stats["completeness_warnings"]
     assert warning["prop"] == "birthDate" and warning["value"] == "31.02.2020"
+
+
+@pytest.fixture
+def with_lookups(tmp_path: Path) -> Dataset:
+    config = {
+        "name": "lookups",
+        "title": "Lookups",
+        "lookups": {
+            "type.date": {
+                "options": [
+                    {"match": "31.02.2020", "value": "2020-02-29"},
+                    {"match": "unknown", "value": None},
+                ]
+            },
+            "type.country": {"options": [{"match": "Moldova and Romania", "values": ["md", "ro"]}]},
+        },
+    }
+    config_path = tmp_path / "config.yml"
+    config_path.write_text(yaml.safe_dump(config))
+    return Dataset(config_path, ListWriter())
+
+
+def test_type_lookup_fixes_a_value_before_cleaning(with_lookups: Dataset) -> None:
+    person = with_lookups.make("Person")
+    person.id = "p1"
+    person.add("birthDate", "31.02.2020")
+    [stmt] = person.get_statements("birthDate")
+    assert stmt.value == "2020-02-29"
+    assert stmt.origin == LOOKUP
+    assert stmt.original_value == "31.02.2020"
+    assert warnings(with_lookups) == []
+
+
+def test_type_lookup_can_drop_a_value_or_give_several(with_lookups: Dataset) -> None:
+    person = with_lookups.make("Person")
+    person.id = "p1"
+    # Mapped to nothing: dropped as the config decided, without a warning.
+    person.add("birthDate", "unknown")
+    person.add("country", "Moldova and Romania")
+    assert person.get("birthDate") == []
+    assert sorted(person.get("country")) == ["md", "ro"]
+    # Values no lookup matches are cleaned and checked as before.
+    person.add("birthDate", "not a date")
+    assert [w["reason"] for w in warnings(with_lookups)] == [REJECTED]
