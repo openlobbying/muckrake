@@ -209,6 +209,22 @@ def test_search_matches_through_the_trigram_operators(make_dataset, published_po
     assert names("nothing like it") == []
 
 
+def test_search_pages_do_not_repeat_tied_results(make_dataset, published_postgres):
+    # Same name, so every sort key but the ID is the same.
+    ids = [f"company-{i:03}" for i in range(200)]
+    name, pack_path = make_dataset(
+        [{"schema": "Company", "id": id, "properties": {"name": ["ACME Ltd"]}} for id in ids]
+    )
+    _publish(name, pack_path)
+    search_postgres_ready.cache_clear()
+
+    found = []
+    for offset in range(0, len(ids), 20):
+        response = search_entities("acme", ["Company"], 20, offset, uri=POSTGRES_URL)
+        found.extend(row["id"] for row in response.results)
+    assert found == ids
+
+
 def test_publish_times_each_postgres_phase(make_dataset, published_postgres):
     name, pack_path = make_dataset([{"schema": "Company", "properties": {"name": ["ACME Ltd"]}}])
     _register_successful_run(name, pack_path)

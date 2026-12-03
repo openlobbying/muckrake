@@ -72,7 +72,10 @@ POSTGRES_SEARCH_SQL = text(
             similarity(COALESCE(es.display_name, ''), q.raw),
             word_similarity(q.raw, COALESCE(es.names_text, ''))
         ) DESC,
-        length(COALESCE(es.display_name, es.id)) ASC
+        length(COALESCE(es.display_name, es.id)) ASC,
+        -- Many entities share a name. Without a unique last key, each query
+        -- orders them differently, and pages repeat some and skip others.
+        es.id ASC
     LIMIT :limit OFFSET :offset
     """
 )
@@ -219,7 +222,7 @@ def _view_search(
 
     search_sql += (
         " GROUP BY canonical_id ORDER BY exact_score DESC,"
-        " COALESCE(name, title, canonical_id) ASC LIMIT :limit OFFSET :offset"
+        " COALESCE(name, title, canonical_id) ASC, canonical_id ASC LIMIT :limit OFFSET :offset"
     )
     count_sql += " GROUP BY canonical_id ) AS matches"
 
