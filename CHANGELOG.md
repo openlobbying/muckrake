@@ -6,6 +6,12 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Removed
+
+- `crawl` no longer quiets its loggers for a dataset named `meetings`, the last
+  project-specific code in muckrake
+  ([#53](https://github.com/openlobbying/muckrake/issues/53)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster
