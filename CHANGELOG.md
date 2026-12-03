@@ -15,8 +15,7 @@ long, so a crawler that passed until now may finish `partial`; and the artifact
 store refuses to overwrite a key, so a reset working database with a kept
 `MUCKRAKE_ARTIFACT_PATH` fails a crawl or `release-build` instead of overwriting
 old packs. New columns and the `observations` table are added to existing
-databases on start-up. 0.6.1 was dated but never tagged or uploaded to PyPI, so
-its fixes reach PyPI in this release.
+databases on start-up.
 
 ### Added
 
