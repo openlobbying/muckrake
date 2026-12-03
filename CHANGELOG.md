@@ -106,6 +106,12 @@ version can change behaviour.
   fails part-way removes its partial file
   ([LocalArtifactStore does not enforce artifact immutability](https://github.com/openlobbying/muckrake/issues/28)).
 
+### Fixed
+
+- Search results that tie (entities with the same name) come back in a fixed
+  order, by ID. Each query ordered them differently, so paging through a search
+  repeated some results and skipped others.
+
 ## [0.6.1] - 2026-12-02
 
 Fixes to `resolver-import`, `resolver-export` and xref's pruning, which shipped
