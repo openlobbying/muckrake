@@ -363,7 +363,12 @@ def export(output, dataset):
 @click.option("--algorithm", "-a", default=DefaultAlgorithm.NAME, help="Algorithm")
 @click.option("--schema", "-s", help="Filter by schema")
 @click.option("--focus-dataset", "-f", "focus_dataset", help="Focus on a dataset")
-def xref(limit, threshold, algorithm, schema, focus_dataset):
+@click.option(
+    "--memory",
+    type=click.IntRange(min=1),
+    help="Memory limit of the DuckDB blocking index, in MB [default: NOMENKLATURA_DUCKDB_MEMORY]",
+)
+def xref(limit, threshold, algorithm, schema, focus_dataset, memory):
     """Generate deduplication candidates."""
     try:
         run_xref(
@@ -372,6 +377,7 @@ def xref(limit, threshold, algorithm, schema, focus_dataset):
             algorithm=algorithm,
             schema=schema,
             focus_dataset=focus_dataset,
+            memory=memory,
         )
     except Exception as e:
         log.exception(e)

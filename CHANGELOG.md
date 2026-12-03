@@ -6,6 +6,14 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `xref --memory <MB>` caps the DuckDB blocking index, which otherwise takes about
+  80% of RAM before spilling to disk. Without it, `NOMENKLATURA_DUCKDB_MEMORY`
+  applies; `xref` logs the limit, and warns when there is none.
+  `NOMENKLATURA_DUCKDB_MEMORY` and `NOMENKLATURA_DUCKDB_THREADS` are now listed in
+  `docs/env.md` ([#102](https://github.com/openlobbying/muckrake/issues/102)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster

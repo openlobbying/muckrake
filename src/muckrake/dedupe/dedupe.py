@@ -2,6 +2,7 @@ import logging
 import shutil
 
 from followthemoney import model
+from nomenklatura import settings as nk_settings
 from nomenklatura.db import make_session
 from nomenklatura.judgement import Judgement
 from nomenklatura.matching import DefaultAlgorithm, get_algorithm
@@ -77,14 +78,29 @@ def run_xref(
     algorithm: str = DefaultAlgorithm.NAME,
     schema: str | None = None,
     focus_dataset: str | None = None,
+    memory: int | None = None,
 ) -> None:
-    """Generate deduplication candidates."""
+    """Generate deduplication candidates.
+
+    ``memory`` caps the DuckDB blocking index, in MB; without it,
+    ``NOMENKLATURA_DUCKDB_MEMORY`` does, and without that DuckDB takes about 80%
+    of RAM before it spills to disk.
+    """
     all_configs = find_datasets()
     dataset_names = [load_config(c).name for c in all_configs]
 
     algorithm_type = get_algorithm(algorithm)
     if algorithm_type is None:
         raise ValueError(f"Unknown algorithm: {algorithm}")
+
+    limit_mb = memory or nk_settings.DUCKDB_MEMORY
+    if limit_mb:
+        log.info("The blocking index's DuckDB memory limit is %s MB.", limit_mb)
+    else:
+        log.warning(
+            "No memory limit for the blocking index: DuckDB may take about 80%% of RAM. "
+            "Set --memory or NOMENKLATURA_DUCKDB_MEMORY (in MB)."
+        )
 
     store = get_level_store(dataset_names, fresh=True)
     # nomenklatura keeps an index folder's stopwords and filtered entries from the
@@ -114,6 +130,7 @@ def run_xref(
                 auto_threshold=threshold,
                 algorithm=algorithm_type,
                 focus_datasets={focus_dataset} if focus_dataset else None,
+                blocker_options={"memory": memory} if memory else None,
                 user=XREF_USER,
             )
     finally:

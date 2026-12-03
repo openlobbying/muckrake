@@ -160,6 +160,8 @@ Options:
   -a, --algorithm TEXT      Algorithm
   -s, --schema TEXT         Filter by schema
   -f, --focus-dataset TEXT  Focus on a dataset
+  --memory INTEGER RANGE    Memory limit of the DuckDB blocking index, in MB [default:
+                            NOMENKLATURA_DUCKDB_MEMORY]  [x>=1]
   --help                    Show this message and exit.
 ```
 

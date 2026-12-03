@@ -92,3 +92,24 @@ def test_nothing_is_pruned_when_a_dataset_has_no_pack(
             if e.judgement == Judgement.NO_JUDGEMENT
         }
         assert frozenset(("gone-1", "gone-2")) in open_pairs
+
+
+def test_xref_caps_the_blocking_index_memory(
+    two_datasets: tuple[str, str], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import muckrake.dedupe.dedupe as dedupe_module
+
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(dedupe_module, "nk_xref", lambda *args, **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(dedupe_module.nk_settings, "DUCKDB_MEMORY", None)
+
+    with caplog.at_level("INFO", logger="muckrake.dedupe.dedupe"):
+        run_xref(memory=2000)
+    assert calls[-1]["blocker_options"] == {"memory": 2000}
+    assert "memory limit is 2000 MB" in caplog.text
+
+    caplog.clear()
+    run_xref()
+    # nomenklatura then falls back to NOMENKLATURA_DUCKDB_MEMORY, unset here.
+    assert calls[-1]["blocker_options"] is None
+    assert "No memory limit for the blocking index" in caplog.text

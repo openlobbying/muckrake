@@ -68,6 +68,18 @@ ENV_VARS: list[EnvVar] = [
         "`model:<name>`, so its decisions are reported apart from people's.",
     ),
     EnvVar(
+        "NOMENKLATURA_DUCKDB_MEMORY",
+        "about 80% of RAM",
+        "Memory limit, in MB (a plain number: `2048`, not `2GB`), of the DuckDB that "
+        "`release-build`'s checks and `xref`'s blocking index use. DuckDB spills to disk "
+        "past it. `xref --memory` overrides it.",
+    ),
+    EnvVar(
+        "NOMENKLATURA_DUCKDB_THREADS",
+        "one per core",
+        "Threads for the same DuckDB.",
+    ),
+    EnvVar(
         "MUCKRAKE_HTTP_MIN_INTERVAL",
         "`0`",
         "Minimum seconds between HTTP requests to the same host (politeness rate limit).",
