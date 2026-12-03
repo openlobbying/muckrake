@@ -6,6 +6,13 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- On SQLite, `dataset_runs` and `releases` use `AUTOINCREMENT`, so deleting the
+  latest run or release no longer hands its ID, and its artifact keys, to the next
+  one. Existing SQLite tables are rebuilt on start-up
+  ([#128](https://github.com/openlobbying/muckrake/issues/128)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster
