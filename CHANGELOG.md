@@ -6,6 +6,13 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `xref <names...>` loads only the named datasets, and prunes stale suggestions
+  against them. A configured dataset that has never been crawled no longer has to
+  stop the prune: leave it out
+  ([#134](https://github.com/openlobbying/muckrake/issues/134)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster

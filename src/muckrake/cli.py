@@ -358,15 +358,22 @@ def export(output, dataset):
 
 
 @cli.command()
+@click.argument("dataset_name", nargs=-1, required=False)
 @click.option("--limit", "-l", type=int, default=50000, help="Candidate limit")
 @click.option("--threshold", "-t", type=float, help="Auto-merge threshold")
 @click.option("--algorithm", "-a", default=DefaultAlgorithm.NAME, help="Algorithm")
 @click.option("--schema", "-s", help="Filter by schema")
 @click.option("--focus-dataset", "-f", "focus_dataset", help="Focus on a dataset")
-def xref(limit, threshold, algorithm, schema, focus_dataset):
-    """Generate deduplication candidates."""
+def xref(dataset_name, limit, threshold, algorithm, schema, focus_dataset):
+    """Generate deduplication candidates.
+
+    Loads the named datasets, or every dataset when none is named, and removes
+    xref's earlier suggestions about entities no longer among them. Suggestions
+    are only removed when every dataset loaded has a statements pack.
+    """
     try:
         run_xref(
+            dataset_name or None,
             limit=limit,
             threshold=threshold,
             algorithm=algorithm,

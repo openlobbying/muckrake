@@ -150,9 +150,13 @@ Options:
 ## `muckrake xref`
 
 ```text
-Usage: muckrake xref [OPTIONS]
+Usage: muckrake xref [OPTIONS] [DATASET_NAME]...
 
   Generate deduplication candidates.
+
+  Loads the named datasets, or every dataset when none is named, and removes xref's
+  earlier suggestions about entities no longer among them. Suggestions are only removed
+  when every dataset loaded has a statements pack.
 
 Options:
   -l, --limit INTEGER       Candidate limit
