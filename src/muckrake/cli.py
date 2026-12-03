@@ -7,7 +7,7 @@ from pathlib import Path
 import click
 from nomenklatura.matching import DefaultAlgorithm
 
-from muckrake.crawl import run_crawl
+from muckrake.crawl import close_dead_runs, run_crawl
 from muckrake.dataset import clear_dataset, find_datasets, list_datasets, load_config
 from muckrake.db import open_resolver
 from muckrake.dedupe import (
@@ -711,9 +711,11 @@ def artifact_prune(keep_runs, keep_releases, yes):
     each dataset's latest successful run, the run the next crawl reads first_seen
     dates from, its latest crawl (for --retry-failed) and runs still running.
     The runs and releases stay in the database, with their artifacts marked
-    deleted.
+    deleted. Runs whose process is gone from this machine are first marked
+    failed, with their files recorded.
     """
     try:
+        close_dead_runs()
         plan = plan_prune(keep_runs=keep_runs, keep_releases=keep_releases)
         for run_id, reasons in sorted(plan.kept_runs.items()):
             log.info("Keeping run %s: %s", run_id, "; ".join(reasons))

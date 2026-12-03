@@ -100,6 +100,9 @@ def get_dataset_runs_table(metadata: MetaData | None = None) -> Table:
         Column("stats_json", Text(), nullable=True),
         Column("started_at", String(), nullable=False),
         Column("finished_at", String(), nullable=True),
+        # The machine and process running it, to tell a live run from a killed one.
+        Column("host", String(), nullable=True),
+        Column("pid", Integer(), nullable=True),
         extend_existing=True,
     )
 
@@ -336,6 +339,7 @@ def init_database(uri: str = SQL_URI) -> Engine:
     _ensure_artifact_sizes(engine, [dataset_run_artifacts, release_artifacts])
     _ensure_ner_candidates_review_columns(engine)
     _ensure_release_columns(engine)
+    _ensure_dataset_run_columns(engine)
     _ensure_ner_candidates_constraints(engine)
     _ensure_dataset_run_constraints(engine)
     _ensure_release_constraints(engine)
@@ -490,6 +494,15 @@ def _ensure_release_columns(engine: Engine) -> None:
         if name not in columns:
             with engine.begin() as conn:
                 conn.execute(text(f"ALTER TABLE releases ADD COLUMN {name} {sql_type}"))
+
+
+def _ensure_dataset_run_columns(engine: Engine) -> None:
+    """Add the host and pid columns to ``dataset_runs`` tables made before them."""
+    columns = {c["name"] for c in inspect(engine).get_columns("dataset_runs")}
+    for name, sql_type in {"host": "VARCHAR", "pid": "INTEGER"}.items():
+        if name not in columns:
+            with engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE dataset_runs ADD COLUMN {name} {sql_type}"))
 
 
 def _ensure_ner_candidates_constraints(engine: Engine) -> None:

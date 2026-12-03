@@ -6,6 +6,15 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- A crawl killed outright (the OOM killer, `kill -9`) no longer stays `running`
+  for good. Runs record their host and process ID (new `host` and `pid` columns
+  on `dataset_runs`, added on start-up), and `crawl` and `artifact-prune` mark a
+  run whose process is gone from this machine `failed`, recording the pack and
+  unit ledger it left so `artifact-prune` can delete them later
+  ([#127](https://github.com/openlobbying/muckrake/issues/127)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster
