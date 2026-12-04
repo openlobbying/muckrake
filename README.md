@@ -401,9 +401,28 @@ caveat: the resolver (deduplication decisions) is copied from the working databa
 first, in its own transaction, so a publish that fails after that step leaves the
 previous statements with the current resolver.
 
+### What a run produced
+
+A crawl that finishes `succeeded` or `partial` counts what its pack holds, in
+DuckDB: entities in all, by schema and by country, and the entities of each
+schema with each property. They go in the run's stats (`statistics`) and its
+manifest. It also compares each entity with the previous usable run's, by a hash
+of its statements (not of when they were seen), and stores the entities added,
+changed or gone as the run's `delta` artifact, `delta.jsonl`:
+
+```json
+{"op":"MOD","entity_id":"st-b4f1…","schema":"Company"}
+```
+
+with the counts in the stats (`delta: {"ADD": 1, "MOD": 1, "DEL": 1}`). A
+dataset's first run lists every entity as added. If the counting fails (DuckDB
+out of memory, say), the run keeps its status and records `statistics_error`.
+DuckDB uses `NOMENKLATURA_DUCKDB_MEMORY` (1 GB if unset, so it doesn't compete with
+the crawl for memory) and `NOMENKLATURA_DUCKDB_THREADS`.
+
 ### Deleting old artifacts
 
-Every crawl keeps its statements pack, unit ledger and manifest under
+Every crawl keeps its statements pack, unit ledger, entity delta and manifest under
 `MUCKRAKE_ARTIFACT_PATH`, and a release with NER splits another pack, so the
 directory grows with each run. `artifact-prune` deletes the artifacts nothing needs any more:
 
@@ -449,7 +468,7 @@ FROM releases ORDER BY id DESC;
 
 | Step | Phases |
 |---|---|
-| `crawl` | `load_timestamps` (reading the previous run's `first_seen`), `crawler`, `record_artifacts` (hashing), `copy_output` |
+| `crawl` | `load_timestamps` (reading the previous run's `first_seen`), `crawler`, `statistics` (counts and the entity delta, in DuckDB), `record_artifacts` (hashing), `copy_output` |
 | `release-build` | `ner_plan`, `write_pack`, `checks` (assertions and references), `store_pack` |
 | `release-publish`, Postgres | `copy_resolver`, `copy` (parsing the pack and `COPY`), `insert` (deduplicating and sorting into the new table), `indexes` (the primary key and nomenklatura's indexes, built after the rows are in), `identifier_index`, `search_view`, `analyze`, `swap`, `commit` |
 | `release-publish`, SQLite | `copy_resolver`, `write`, `search_view` |

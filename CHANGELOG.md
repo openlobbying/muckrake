@@ -8,6 +8,12 @@ version can change behaviour.
 
 ### Added
 
+- Each usable crawl records statistics about its output (entities by schema and
+  by country, entities with each property) in its stats and manifest, and an
+  entity delta against the previous usable run (`ADD`/`MOD`/`DEL` per entity)
+  as a `delta.jsonl` artifact, with its counts in the stats. Both are computed in
+  DuckDB, in a new `statistics` phase
+  ([#110](https://github.com/openlobbying/muckrake/issues/110)).
 - `dataset.fetch_resource` and `fetch_file` take `cache_days`: a file older than
   that is downloaded again. Without it, a file is kept for ever, as before, so
   pass it wherever a URL's content changes
@@ -34,17 +40,11 @@ version can change behaviour.
   table, it builds the table aside and swaps it in, indexing it once: reloading a
   12.4M-statement dataset took 185 s instead of 40 minutes
   ([#94](https://github.com/openlobbying/muckrake/issues/94)).
-
-### Changed
-
 - A release without NER splits stores no pack of its own: `release-build` checks
   its input runs' packs in place, and `release-publish` reads them one after the
   other. Each release used to store another full copy of its inputs (6.7 GB a
   release for one project). A release with NER splits still writes its pack
   ([#92](https://github.com/openlobbying/muckrake/issues/92)).
-
-### Changed
-
 - `release-publish` on Postgres streams the release pack's bytes into `COPY` and
   derives the published columns in SQL, instead of parsing every statement in
   Python. On 12.4M statements, the publish took 143 s instead of 211 s, and its

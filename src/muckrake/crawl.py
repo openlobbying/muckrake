@@ -10,6 +10,7 @@ from followthemoney.statement.serialize import PackStatementWriter, read_pack_st
 from muckrake.artifacts import LocalArtifactStore, get_artifact_store
 from muckrake.dataset import Dataset, get_dataset_path, load_config, resolve_dataset_root
 from muckrake.runs import (
+    DatasetRunArtifact,
     config_version,
     create_dataset_run,
     detect_code_version,
@@ -21,6 +22,7 @@ from muckrake.runs import (
     make_storage_prefix,
     record_dataset_run_artifact,
 )
+from muckrake.statistics import run_statistics
 from muckrake.timestamps import FirstSeen
 from muckrake.timing import PhaseTimer
 from muckrake.units import UnitLedger, UnitRecord, read_ledger
@@ -131,12 +133,18 @@ def record_run_artifacts(
     status: str,
     code_version: str | None,
     config_version: str | None,
+    statistics: dict[str, Any] | None = None,
 ) -> str:
-    """Record the run's pack, unit ledger and manifest; return the pack's storage key."""
+    """Record the run's pack, unit ledger, entity delta (if any) and manifest; return
+    the pack's storage key."""
     stored = [
         (store.describe(f"{storage_prefix}/statements.pack.csv"), "statements_pack", "text/csv"),
         (store.describe(f"{storage_prefix}/units.jsonl"), "units", "application/jsonl"),
     ]
+    if store.resolve_path(f"{storage_prefix}/delta.jsonl").exists():
+        stored.append(
+            (store.describe(f"{storage_prefix}/delta.jsonl"), "delta", "application/jsonl")
+        )
     for artifact, artifact_type, content_type in stored:
         record_dataset_run_artifact(
             dataset_run_id,
@@ -155,6 +163,7 @@ def record_run_artifacts(
         "status": status,
         "code_version": code_version,
         "config_version": config_version,
+        "statistics": statistics,
         "artifacts": [
             {
                 "artifact_type": artifact_type,
@@ -196,6 +205,44 @@ def log_unit_summary(dataset_name: str, summary: dict[str, Any]) -> None:
             log.warning("  %6d x %s", count, reason)
     if summary["failed"]:
         log.warning("Re-run the failed units with: muckrake crawl %s --retry-failed", dataset_name)
+
+
+def run_statistics_safely(
+    store: LocalArtifactStore,
+    dataset_name: str,
+    storage_prefix: str,
+    previous: DatasetRunArtifact | None,
+) -> dict[str, Any]:
+    """The run's statistics and delta counts, for its stats, with the delta written
+    to ``<storage_prefix>/delta.jsonl``.
+
+    A failure here (DuckDB out of memory, say) is logged and recorded as
+    ``statistics_error``, and the run keeps its status: its pack is still good.
+    """
+    previous_pack = store.resolve_path(previous.storage_key) if previous is not None else None
+    work_dir = store.temp_dir(prefix=f"statistics-{dataset_name}-")
+    try:
+        result = run_statistics(
+            dataset_name,
+            store.resolve_path(f"{storage_prefix}/statements.pack.csv"),
+            previous_pack,
+            store.new_path(f"{storage_prefix}/delta.jsonl"),
+            work_dir,
+        )
+    except Exception as exc:
+        log.exception("Statistics for %s failed", dataset_name)
+        store.resolve_path(f"{storage_prefix}/delta.jsonl").unlink(missing_ok=True)
+        return {"statistics_error": f"{type(exc).__name__}: {exc}"}
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+    delta = ", ".join(f"{count} {op}" for op, count in result.delta.items())
+    log.info(
+        "%s: %d entities; since the last run: %s",
+        dataset_name,
+        result.statistics["entity_count"],
+        delta,
+    )
+    return {"statistics": result.statistics, "delta": result.delta}
 
 
 def close_dead_runs() -> list[int]:
@@ -311,6 +358,12 @@ def run_crawl(config_path: Path, output: str | None = None, retry_failed: bool =
     def finish(status: str, error_message: str | None = None) -> str:
         summary = units.summary()
         log_unit_summary(dataset_name, summary)
+        statistics: dict[str, Any] = {}
+        if status != "failed":
+            with timer.phase("statistics"):
+                statistics = run_statistics_safely(
+                    store, dataset_name, storage_prefix, previous_artifact
+                )
         with timer.phase("record_artifacts"):
             pack_key = record_run_artifacts(
                 store,
@@ -320,6 +373,7 @@ def run_crawl(config_path: Path, output: str | None = None, retry_failed: bool =
                 status,
                 dataset_run.code_version,
                 dataset_run.config_version,
+                statistics=statistics.get("statistics"),
             )
         try:
             # Mirror a usable run's pack to the dataset's latest path. The run is
@@ -342,6 +396,7 @@ def run_crawl(config_path: Path, output: str | None = None, retry_failed: bool =
                     "units": summary,
                     "completeness_warnings": units.all_warnings(),
                     "timings": timer.stats(),
+                    **statistics,
                 },
             )
         return pack_key
