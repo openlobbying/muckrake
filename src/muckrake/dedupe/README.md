@@ -36,6 +36,11 @@ xref gives the others new `NK-` IDs.
 Judgements by `muckrake/xref` and `muckrake/edge-dedupe` count as automatic;
 every other user, including `muckrake/manual` from `dedupe-manual`, is a person.
 
+If xref has already rebuilt one of the file's clusters here under another `NK-`
+ID (two or more of its entities in one cluster here), the file's ID stands for
+the cluster here: its judgements are made against the ID here, and the cluster
+doesn't get a second one.
+
 Import never overrides a decision already in the database. A merge from the file
 is skipped if, with the merges here and the ones imported before it, it would
 join two entities kept apart here or in the file; each skipped merge is logged

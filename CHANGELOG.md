@@ -6,6 +6,13 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- `resolver-import` no longer gives a cluster a second `NK-` ID when xref has
+  already rebuilt it here under another one: the file's ID stands for the
+  cluster here, and its judgements are made against the ID here
+  ([#101](https://github.com/openlobbying/muckrake/issues/101)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster
