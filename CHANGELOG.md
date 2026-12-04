@@ -6,6 +6,14 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Changed
+
+- `xref` reads the datasets' packs through DuckDB and nomenklatura's
+  `DuckDBBatchStore`, instead of copying them into LevelDB, so its memory follows
+  `NOMENKLATURA_DUCKDB_MEMORY` and it runs without plyvel. Approved NER splits
+  are applied to a copy of the packs they change
+  ([#103](https://github.com/openlobbying/muckrake/issues/103)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster

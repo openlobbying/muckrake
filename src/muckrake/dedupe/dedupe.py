@@ -11,6 +11,7 @@ from nomenklatura.xref import xref as nk_xref
 from muckrake.dataset import find_datasets, get_dataset_path, load_config
 from muckrake.db import ensure_resolver_schema, open_resolver
 from muckrake.dedupe.backup import XREF_USER
+from muckrake.dedupe.packstore import open_pack_store
 from muckrake.extract.ner.materialize import iter_dataset_statements
 from muckrake.settings import DATA_PATH, PROFILE_URL, SQL_URI
 from muckrake.store import get_level_store
@@ -86,14 +87,15 @@ def run_xref(
     if algorithm_type is None:
         raise ValueError(f"Unknown algorithm: {algorithm}")
 
-    store = get_level_store(dataset_names, fresh=True)
     # nomenklatura keeps an index folder's stopwords and filtered entries from the
     # run that created them, so a reused folder blocks on that run's entities (and
     # one from an older nomenklatura can lack tables a newer one needs). Start empty.
     index_dir = DATA_PATH / "xref-index"
     shutil.rmtree(index_dir, ignore_errors=True)
+    packs = open_pack_store(dataset_names, DATA_PATH / "xref-store")
+    store = packs.store
+    entity_ids = packs.entity_ids
     try:
-        entity_ids = load_statements(store, dataset_names)
         ensure_resolver_schema(SQL_URI)
         # xref commits its suggestions in batches as it goes (session checkpoints).
         with make_session(SQL_URI) as session:
@@ -117,8 +119,7 @@ def run_xref(
                 user=XREF_USER,
             )
     finally:
-        # LevelDB locks its folder until the store is closed.
-        store.close()
+        packs.close()
     log.info("Xref complete.")
 
 

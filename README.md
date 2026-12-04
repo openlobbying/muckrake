@@ -69,9 +69,9 @@ dependencies compile against:
   - macOS: `brew install leveldb`.
   - Debian/Ubuntu: `sudo apt-get install libleveldb-dev`.
 
-  At runtime only the `xref`, `dedupe`, `dedupe-edges` and `export` commands load
+  At runtime only the `dedupe`, `dedupe-edges` and `export` commands load
   plyvel. On macOS, plyvel builds against Homebrew's LevelDB but fails on import
-  (`symbol not found ... leveldb10ComparatorE`), so run those four commands in the
+  (`symbol not found ... leveldb10ComparatorE`), so run those three commands in the
   container (see [Using Postgres](#using-postgres)); every other command runs
   natively. Making plyvel an optional dependency is tracked in
   [Make plyvel (LevelDB) an optional extra](https://github.com/openlobbying/muckrake/issues/54).
@@ -283,8 +283,10 @@ uv run muckrake dedupe-edges  # merge duplicate Representation edges, no review 
 Decisions are stored in the resolver table in the working database and applied
 when a release is published. `xref` considers at most 50,000 candidate pairs per
 run (`--limit`). Set `MUCKRAKE_PROFILE_URL` to show a link to each entity in your
-own application in the review UI. These commands, and `export`, need LevelDB (see
-[Installation](#installation)). muckrake also provides the backend for a
+own application in the review UI. `xref` reads the datasets' packs through
+DuckDB, in `data/xref-store/` (deleted after the run), so its memory follows
+`NOMENKLATURA_DUCKDB_MEMORY`. `dedupe`, `dedupe-edges` and `export` still copy the
+packs into LevelDB first, so they need it (see [Installation](#installation)). muckrake also provides the backend for a
 multi-user web review UI, which an application can build on; see the
 [dedupe docs](src/muckrake/dedupe/README.md).
 

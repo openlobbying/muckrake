@@ -1,4 +1,5 @@
-"""run_xref end to end: needs LevelDB (plyvel), so it runs in CI, not on macOS."""
+"""run_xref end to end, on the DuckDB pack store. The comparison with the LevelDB
+copy it replaced needs plyvel, so it runs in CI, not on macOS."""
 
 from __future__ import annotations
 
@@ -10,12 +11,16 @@ import pytest
 from nomenklatura.judgement import Judgement
 from sqlalchemy import text
 
-pytest.importorskip("plyvel", exc_type=ImportError)
-
-from muckrake.db import ensure_resolver_schema, get_engine, open_resolver  # noqa: E402
-from muckrake.dedupe.backup import export_judgements, import_judgements  # noqa: E402
-from muckrake.dedupe.dedupe import run_xref  # noqa: E402
-from muckrake.settings import SQL_URI  # noqa: E402
+import muckrake.dedupe.dedupe as dedupe_module
+from muckrake.db import ensure_resolver_schema, get_engine, open_resolver
+from muckrake.dedupe.backup import export_judgements, import_judgements
+from muckrake.dedupe.dedupe import load_statements, run_xref
+from muckrake.dedupe.packstore import open_pack_store
+from muckrake.settings import (
+    DATA_PATH,
+    SQL_URI,
+)
+from muckrake.store import CombinedDataset, get_level_store
 
 
 def _clear_resolver() -> None:
@@ -92,3 +97,95 @@ def test_nothing_is_pruned_when_a_dataset_has_no_pack(
             if e.judgement == Judgement.NO_JUDGEMENT
         }
         assert frozenset(("gone-1", "gone-2")) in open_pairs
+
+
+def _suggestions() -> dict[frozenset[str], float | None]:
+    with open_resolver() as resolver:
+        return {
+            frozenset((e.source.id, e.target.id)): e.score
+            for e in resolver.all_edges(include_suggestions=True)
+            if e.judgement == Judgement.NO_JUDGEMENT
+        }
+
+
+def _entities(store: Any, names: list[str]) -> dict[str, Any]:
+    view = store.view(CombinedDataset("all", names))
+    return {
+        entity.id: (
+            entity.schema.name,
+            sorted((s.prop, s.value, s.lang or "") for s in entity.statements if s.prop != "id"),
+        )
+        for entity in view.entities()
+    }
+
+
+def test_the_pack_store_matches_the_leveldb_copy(
+    make_dataset: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #103: xref reads the packs through DuckDB instead of a LevelDB copy. The
+    # entities, and so the suggestions, must be the same.
+    pytest.importorskip("plyvel", exc_type=ImportError)
+    _clear_resolver()
+    names = [
+        make_dataset(
+            [
+                {
+                    "schema": "Company",
+                    "id": "c1",
+                    "properties": {
+                        "name": ["Acme Widgets Ltd"],
+                        "incorporationDate": ["2001-02-03"],
+                    },
+                },
+                {
+                    "schema": "Company",
+                    "id": "c2",
+                    "properties": {"name": ["Zebra Logistics SRL"], "country": ["md"]},
+                },
+                {
+                    "schema": "Person",
+                    "id": "p1",
+                    "properties": {"name": ["Ion Rusu"], "birthDate": ["1970"]},
+                },
+            ]
+        )[0],
+        make_dataset(
+            [
+                {"schema": "Company", "id": "d1", "properties": {"name": ["ACME Widgets Limited"]}},
+                {
+                    "schema": "LegalEntity",
+                    "id": "d2",
+                    "properties": {"name": ["Zebra Logistics"], "country": ["md"]},
+                },
+                {"schema": "Person", "id": "d3", "properties": {"name": ["Rusu Ion"]}},
+            ]
+        )[0],
+    ]
+
+    packs = open_pack_store(names, DATA_PATH / "test-pack-store")
+    level = get_level_store(names, fresh=True)
+    try:
+        load_statements(level, names)
+        assert _entities(packs.store, names) == _entities(level, names)
+    finally:
+        packs.close()
+        level.close()
+
+    run_xref()
+    from_packs = _suggestions()
+    assert from_packs
+    _clear_resolver()
+
+    # The same run with the LevelDB copy xref used before.
+    class LevelCopy:
+        def __init__(self, dataset_names: list[str], work_dir: Path) -> None:
+            self.store = get_level_store(dataset_names, fresh=True)
+            self.entity_ids = load_statements(self.store, dataset_names)
+
+        def close(self) -> None:
+            self.store.close()
+
+    monkeypatch.setattr(dedupe_module, "open_pack_store", LevelCopy)
+    run_xref()
+    assert _suggestions() == from_packs
+    _clear_resolver()
