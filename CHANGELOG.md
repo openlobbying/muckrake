@@ -6,12 +6,53 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `dataset.fetch_resource` and `fetch_file` take `cache_days`: a file older than
+  that is downloaded again. Without it, a file is kept for ever, as before, so
+  pass it wherever a URL's content changes
+  ([#41](https://github.com/openlobbying/muckrake/issues/41)).
+- `MUCKRAKE_CACHE_MAX_AGE_DAYS` lengthens every fetcher's `cache_days` to at least
+  that many days, to re-run crawls from an old cache while developing. It never
+  shortens a window or caches what a crawler doesn't
+  ([#39](https://github.com/openlobbying/muckrake/issues/39)).
+- `dataset.rekey(old_id, new_id)` joins an entity's old ID to its new one when a
+  crawler's ID recipe changes, with a positive judgement by `muckrake/rekey`, and
+  `docs/entity-ids.md` says how to keep IDs stable
+  ([#107](https://github.com/openlobbying/muckrake/issues/107)).
+- `type.<type name>` lookups in a dataset's `config.yml` are applied to every
+  value added to an entity from `dataset.make`, before cleaning, as in zavod. The
+  statements they give have `origin="lookup"` and the source's value as
+  `original_value`; a value mapped to nothing is dropped without a warning
+  ([#117](https://github.com/openlobbying/muckrake/issues/117)).
+
+### Removed
+
+- `crawl` no longer quiets its loggers for a dataset named `meetings`, the last
+  project-specific code in muckrake
+  ([#53](https://github.com/openlobbying/muckrake/issues/53)).
+
 ### Fixed
 
 - On SQLite, `dataset_runs` and `releases` use `AUTOINCREMENT`, so deleting the
   latest run or release no longer hands its ID, and its artifact keys, to the next
   one. Existing SQLite tables are rebuilt on start-up
   ([#128](https://github.com/openlobbying/muckrake/issues/128)).
+- A failed `fetch_resource` download no longer leaves a truncated file that later
+  crawls take for the whole one: the file is written beside its place and moved
+  in when complete.
+- `import muckrake` with schema extensions no longer leaves a new
+  `muckrake-ftm-model-*` directory in the temporary directory each time: the
+  merged model goes in one named after a hash of its files, made once and reused
+  ([#143](https://github.com/openlobbying/muckrake/issues/143)). Directories left
+  by earlier versions can be deleted.
+- `.env` is loaded when `muckrake` is imported, before followthemoney and
+  nomenklatura read their settings, so `NOMENKLATURA_*` variables (such as
+  `NOMENKLATURA_DUCKDB_MEMORY`) and `MUCKRAKE_FTM_SCHEMA_PATHS` set there now take
+  effect ([#119](https://github.com/openlobbying/muckrake/issues/119)).
+- `Dataset.run_time` no longer uses the deprecated `datetime.utcnow()`, which
+  warned once per dataset made. The value is the same naive UTC time
+  ([#144](https://github.com/openlobbying/muckrake/issues/144)).
 
 ## [0.7.0] - 2026-12-02
 

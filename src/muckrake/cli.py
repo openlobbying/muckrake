@@ -166,25 +166,9 @@ def crawl(dataset_name, output, clear, retry_failed):
         sys.exit(1)
 
     for config in configs:
-        ds = load_config(config)
-        quiet_loggers = {}
-        if ds.name == "meetings":
-            for logger_name in (
-                "muckrake.dataset",
-                "muckrake.crawl",
-                "muckrake.extract.fetch",
-            ):
-                logger = logging.getLogger(logger_name)
-                quiet_loggers[logger_name] = logger.level
-                logger.setLevel(logging.WARNING)
-
-        try:
-            if clear:
-                clear_dataset(ds.name)
-            run_crawl(config, output, retry_failed=retry_failed)
-        finally:
-            for logger_name, level in quiet_loggers.items():
-                logging.getLogger(logger_name).setLevel(level)
+        if clear:
+            clear_dataset(load_config(config).name)
+        run_crawl(config, output, retry_failed=retry_failed)
 
 
 @cli.command("list")
