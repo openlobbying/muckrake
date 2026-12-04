@@ -5,6 +5,20 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from muckrake.env import find_env_file, load_env_file
+
+
+def _load_env() -> None:
+    # Load .env first, before anything imports followthemoney or nomenklatura:
+    # both read their settings from the environment once, when imported, so
+    # NOMENKLATURA_* and FTM_* values loaded later are ignored. It also has to
+    # precede _configure_ftm_model_path(), which reads MUCKRAKE_FTM_SCHEMA_PATHS.
+    if os.getenv("ENVIRONMENT") == "production":
+        return
+    env_file = find_env_file()
+    if env_file is not None:
+        load_env_file(env_file)
+
 
 def _iter_extension_dirs() -> list[Path]:
     dirs: list[Path] = []
@@ -76,6 +90,7 @@ def _configure_ftm_model_path() -> None:
     os.environ["FTM_MODEL_PATH"] = str(merged_dir)
 
 
+_load_env()
 _configure_ftm_model_path()
 
 

@@ -361,11 +361,10 @@ e.g. `Ownership:asset`) and target schema, with up to five `source -> target`
 examples each.
 
 The checks run in DuckDB over the release pack, in the build's temporary directory
-(set `TMPDIR` where `/tmp` is a small RAM disk), and spill to disk past DuckDB's
-memory limit. Without `NOMENKLATURA_DUCKDB_MEMORY` (MB) and
+under the artifact store (`<MUCKRAKE_ARTIFACT_PATH>/tmp/`), and spill to disk past
+DuckDB's memory limit. Without `NOMENKLATURA_DUCKDB_MEMORY` (MB) and
 `NOMENKLATURA_DUCKDB_THREADS`, DuckDB may use about 80% of RAM and a thread per
-core; export them in the shell, as `.env` is read too late for them
-([#119](https://github.com/openlobbying/muckrake/issues/119)).
+core; set them in the shell or in `.env`.
 
 `load` is atomic: every dataset in it is cleared and reloaded in a single
 transaction, so a load that fails partway leaves the previously loaded statements
