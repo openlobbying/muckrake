@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from sqlalchemy import Table, delete, func, select
+from sqlalchemy import Table, delete, func, select, text
 
 from muckrake.artifacts import (
     ArtifactExistsError,
@@ -188,13 +188,19 @@ def test_get_latest_successful_artifact_prefers_latest_succeeded():
 # that row is gone, so deleting the latest row is how a working database that was
 # reset (with the artifact directory kept) hands out an ID whose key is taken.
 def _forget_latest(table: Table, children: dict[Table, str]) -> int:
-    """Delete the latest row of ``table`` and the rows of ``children`` that point to it."""
+    """Delete the latest row of ``table`` and the rows of ``children`` that point to it,
+    and rewind the table's ID sequence, so the next row gets the deleted row's ID: as
+    in a working database that was reset while the artifact store was kept."""
     engine = init_database()
     with engine.begin() as conn:
         latest = conn.execute(select(func.max(table.c.id))).scalar_one()
         for child, column in children.items():
             conn.execute(delete(child).where(child.c[column] == latest))
         conn.execute(delete(table).where(table.c.id == latest))
+        conn.execute(
+            text("UPDATE sqlite_sequence SET seq = :seq WHERE name = :name"),
+            {"seq": latest - 1, "name": table.name},
+        )
     return int(latest)
 
 

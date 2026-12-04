@@ -34,6 +34,10 @@ version can change behaviour.
 
 ### Fixed
 
+- On SQLite, `dataset_runs` and `releases` use `AUTOINCREMENT`, so deleting the
+  latest run or release no longer hands its ID, and its artifact keys, to the next
+  one. Existing SQLite tables are rebuilt on start-up
+  ([#128](https://github.com/openlobbying/muckrake/issues/128)).
 - A failed `fetch_resource` download no longer leaves a truncated file that later
   crawls take for the whole one: the file is written beside its place and moved
   in when complete.

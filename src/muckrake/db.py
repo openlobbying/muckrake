@@ -100,6 +100,8 @@ def get_dataset_runs_table(metadata: MetaData | None = None) -> Table:
         Column("stats_json", Text(), nullable=True),
         Column("started_at", String(), nullable=False),
         Column("finished_at", String(), nullable=True),
+        # Run IDs name artifact keys, so SQLite must never hand out a deleted one again.
+        sqlite_autoincrement=True,
         extend_existing=True,
     )
 
@@ -143,6 +145,8 @@ def get_releases_table(metadata: MetaData | None = None) -> Table:
         Column("published_at", String(), nullable=True),
         # Phase timings of release-build and release-publish (see timing.py).
         Column("stats_json", Text(), nullable=True),
+        # Release IDs name artifact keys, so SQLite must never hand out a deleted one again.
+        sqlite_autoincrement=True,
         extend_existing=True,
     )
 
@@ -336,6 +340,8 @@ def init_database(uri: str = SQL_URI) -> Engine:
     _ensure_artifact_sizes(engine, [dataset_run_artifacts, release_artifacts])
     _ensure_ner_candidates_review_columns(engine)
     _ensure_release_columns(engine)
+    # Before the constraints: a rebuilt table gets its indexes from them.
+    _ensure_sqlite_autoincrement(engine, [dataset_runs, releases])
     _ensure_ner_candidates_constraints(engine)
     _ensure_dataset_run_constraints(engine)
     _ensure_release_constraints(engine)
@@ -490,6 +496,36 @@ def _ensure_release_columns(engine: Engine) -> None:
         if name not in columns:
             with engine.begin() as conn:
                 conn.execute(text(f"ALTER TABLE releases ADD COLUMN {name} {sql_type}"))
+
+
+def _ensure_sqlite_autoincrement(engine: Engine, tables: list[Table]) -> None:
+    """Rebuild SQLite tables made without ``AUTOINCREMENT``.
+
+    Without it, SQLite gives a new row ``max(id) + 1``, so deleting the latest run
+    or release reuses its ID, and with it the artifact keys of the deleted row.
+    SQLite can't add ``AUTOINCREMENT`` to a table, so the table is copied into a
+    new one; the copy sets ``sqlite_sequence`` to the highest ID kept. The old
+    table's indexes go with it, and the ``_ensure_*_constraints`` calls that follow
+    recreate them. Postgres sequences never reuse IDs.
+    """
+    if engine.dialect.name != "sqlite":
+        return
+    with engine.begin() as conn:
+        for table in tables:
+            sql = conn.execute(
+                text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = :name"),
+                {"name": table.name},
+            ).scalar_one()
+            if "AUTOINCREMENT" in sql.upper():
+                continue
+            old = f"{table.name}_without_autoincrement"
+            columns = ", ".join(f'"{column.name}"' for column in table.columns)
+            conn.execute(text(f'ALTER TABLE "{table.name}" RENAME TO "{old}"'))
+            table.create(bind=conn)
+            conn.execute(
+                text(f'INSERT INTO "{table.name}" ({columns}) SELECT {columns} FROM "{old}"')
+            )
+            conn.execute(text(f'DROP TABLE "{old}"'))
 
 
 def _ensure_ner_candidates_constraints(engine: Engine) -> None:
