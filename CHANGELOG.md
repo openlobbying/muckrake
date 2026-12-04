@@ -8,6 +8,11 @@ version can change behaviour.
 
 ### Fixed
 
+- `import muckrake` with schema extensions no longer leaves a new
+  `muckrake-ftm-model-*` directory in the temporary directory each time: the
+  merged model goes in one named after a hash of its files, made once and reused
+  ([#143](https://github.com/openlobbying/muckrake/issues/143)). Directories left
+  by earlier versions can be deleted.
 - `.env` is loaded when `muckrake` is imported, before followthemoney and
   nomenklatura read their settings, so `NOMENKLATURA_*` variables (such as
   `NOMENKLATURA_DUCKDB_MEMORY`) and `MUCKRAKE_FTM_SCHEMA_PATHS` set there now take

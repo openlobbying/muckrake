@@ -46,7 +46,7 @@ The CLI (`src/muckrake/cli.py`) also exposes manual entity CRUD — `add`, `get`
 
 ### FollowTheMoney model bootstrap
 
-`src/muckrake/__init__.py` runs `_configure_ftm_model_path()` at import time: if extension schema dirs exist (from `MUCKRAKE_FTM_SCHEMA_PATHS` or `./ftm_schema_ext/` in the cwd), it overlays their YAMLs onto the upstream `followthemoney` schema in a tempdir and sets `FTM_MODEL_PATH` so all subsequent FtM imports see the merged model. Anything that uses FtM **must import `muckrake` first** — this is why `tests/conftest.py` exists; don't skip it in scripts or notebooks. Project-specific schema extensions belong in the consuming app repo, not here.
+`src/muckrake/__init__.py` runs `_configure_ftm_model_path()` at import time: if extension schema dirs exist (from `MUCKRAKE_FTM_SCHEMA_PATHS` or `./ftm_schema_ext/` in the cwd), it overlays their YAMLs onto the upstream `followthemoney` schema in `<tmp>/muckrake-ftm-model-<hash of the files>/` (made once per model and reused) and sets `FTM_MODEL_PATH` so all subsequent FtM imports see the merged model. Anything that uses FtM **must import `muckrake` first** — this is why `tests/conftest.py` exists; don't skip it in scripts or notebooks. Project-specific schema extensions belong in the consuming app repo, not here.
 
 ## FollowTheMoney and nomenklatura
 
