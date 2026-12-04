@@ -8,6 +8,11 @@ version can change behaviour.
 
 ### Added
 
+- `xref --memory <MB>` caps the DuckDB blocking index, which otherwise takes about
+  80% of RAM before spilling to disk. Without it, `NOMENKLATURA_DUCKDB_MEMORY`
+  applies; `xref` logs the limit, and warns when there is none.
+  `NOMENKLATURA_DUCKDB_MEMORY` and `NOMENKLATURA_DUCKDB_THREADS` are now listed in
+  `docs/env.md` ([#102](https://github.com/openlobbying/muckrake/issues/102)).
 - `xref <names...>` loads only the named datasets, and prunes stale suggestions
   against them. A configured dataset that has never been crawled no longer has to
   stop the prune: leave it out
