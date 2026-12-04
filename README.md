@@ -277,7 +277,7 @@ uv run muckrake ner-review
 ```bash
 uv run muckrake xref          # suggest pairs of entities that may be the same
 uv run muckrake dedupe        # review the suggestions in a terminal UI
-uv run muckrake dedupe-edges  # merge duplicate Representation edges, no review step
+uv run muckrake dedupe-edges  # merge duplicate relationship edges (--schema), no review step
 ```
 
 Decisions are stored in the resolver table in the working database and applied

@@ -6,6 +6,13 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `dedupe-edges --schema <name>` deduplicates relationships other than
+  `Representation` (`Employment`, `Membership`, `Directorship`…), repeatable; the
+  default is still `Representation`. A schema that isn't a relationship is
+  refused ([#9](https://github.com/openlobbying/muckrake/issues/9)).
+
 ### Fixed
 
 - `dedupe-edges` compares each edge with the latest end date of the edges chained

@@ -33,7 +33,7 @@ Deduplicate:
   dedupe           Interactively judge candidates.
   dedupe-manual    Manually merge entities as duplicates.
   dedupe-explode   Undo deduplication by exploding a merged cluster.
-  dedupe-edges     Deduplicate Representation edges across datasets in resolver.
+  dedupe-edges     Merge relationship edges that are one relationship, across datasets.
   resolver-export  Save the resolver's judgements to a JSON lines file (.gz to
                    compress).
   resolver-import  Add judgements from an export; pairs already judged here are kept as
@@ -213,11 +213,17 @@ Options:
 ```text
 Usage: muckrake dedupe-edges [OPTIONS] [DATASET_NAME]
 
-  Deduplicate Representation edges across datasets in resolver.
+  Merge relationship edges that are one relationship, across datasets.
+
+  Two edges of a schema merge when they have the same ends and role and their periods
+  touch or overlap (within --max-gap-days).
 
 Options:
   --max-gap-days INTEGER  Maximum allowed gap days between adjacent edges  [default: 1]
   --dry-run               Show changes only
+  --schema SCHEMA         Relationship schema to deduplicate (an edge with a period,
+                          such as Employment or Membership). Repeat for several.
+                          [default: Representation]
   --help                  Show this message and exit.
 ```
 

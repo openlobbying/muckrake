@@ -467,13 +467,28 @@ def resolver_import(path):
     help="Maximum allowed gap days between adjacent edges",
 )
 @click.option("--dry-run", is_flag=True, default=False, help="Show changes only")
-def dedupe_edges(dataset_name, max_gap_days, dry_run):
-    """Deduplicate Representation edges across datasets in resolver."""
+@click.option(
+    "--schema",
+    "schemata",
+    multiple=True,
+    default=["Representation"],
+    show_default=True,
+    metavar="SCHEMA",
+    help="Relationship schema to deduplicate (an edge with a period, such as Employment "
+    "or Membership). Repeat for several.",
+)
+def dedupe_edges(dataset_name, max_gap_days, dry_run, schemata):
+    """Merge relationship edges that are one relationship, across datasets.
+
+    Two edges of a schema merge when they have the same ends and role and their
+    periods touch or overlap (within --max-gap-days).
+    """
     try:
         run_dedupe_edges(
             dataset_name=dataset_name,
             max_gap_days=max_gap_days,
             dry_run=dry_run,
+            schemata=schemata,
         )
     except Exception as e:
         log.exception(e)

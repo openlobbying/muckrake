@@ -1,4 +1,4 @@
-"""dedupe-edges: the rules that decide which Representation edges are one relationship."""
+"""dedupe-edges: the rules that decide which relationship edges are one relationship."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from muckrake.dedupe.dedupe_edges import (
     _extract_edge_record,
     _is_mergeable,
     _normalize_role,
+    edge_schemata,
     run_dedupe_edges,
 )
 from muckrake.settings import SQL_URI
@@ -451,3 +452,28 @@ def test_a_second_run_over_the_same_edges_judges_nothing_new(
 
     with open_resolver() as resolver:
         assert {(e.source.id, e.target.id) for e in resolver.all_edges()} == before
+
+
+def test_other_relationships_are_deduplicated_when_named(resolver: Resolver) -> None:
+    employment = _edge(
+        "Employment", employee="p", employer="o", role="Director", startDate="2020-01"
+    )
+    assert _extract_edge_record(employment, resolver) is None
+    record = _extract_edge_record(employment, resolver, ["Employment"])
+    assert record is not None and (record.source, record.target, record.role) == (
+        "p",
+        "o",
+        "director",
+    )
+    # A relationship without a role property still compares.
+    family = _edge("Family", person="a", relative="b", startDate="2020")
+    record = _extract_edge_record(family, resolver, ["Family"])
+    assert record is not None and record.role is None
+
+
+def test_only_relationship_schemata_can_be_named() -> None:
+    assert edge_schemata(["Employment", "Representation"]) == ["Employment", "Representation"]
+    with pytest.raises(ValueError, match="isn't a relationship"):
+        edge_schemata(["Company"])
+    with pytest.raises(ValueError, match="Unknown schema"):
+        edge_schemata(["Employmnet"])

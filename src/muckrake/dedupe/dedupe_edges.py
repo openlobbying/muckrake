@@ -1,8 +1,10 @@
 import logging
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
+from followthemoney import model
 from nomenklatura.judgement import Judgement
 from nomenklatura.resolver import Linker
 
@@ -14,6 +16,9 @@ from muckrake.util import parse_date_token
 
 log = logging.getLogger(__name__)
 
+
+# The relationships deduplicated unless others are named (``--schema``).
+DEFAULT_SCHEMATA = ("Representation",)
 
 ROLE_NORMALIZATION = {
     "consultant lobbyist": "lobbyist",
@@ -59,10 +64,28 @@ def _edge_vertices(entity) -> tuple[str, str] | None:
     return source, target
 
 
-def _extract_edge_record(entity, resolver) -> EdgeRecord | None:
+def edge_schemata(names: Iterable[str]) -> list[str]:
+    """The schemata to deduplicate, checked: each must be a relationship (an edge
+    schema; FtM gives every one a ``startDate`` and ``endDate``). Which ones a
+    project's edges can be joined in is its decision: two adjacent memberships
+    are one, two donations between the same people are not."""
+    checked = []
+    for name in names:
+        schema = model.get(name)
+        if schema is None:
+            raise ValueError(f"Unknown schema: {name}")
+        if not schema.edge:
+            raise ValueError(f"{name} isn't a relationship (an edge schema)")
+        checked.append(schema.name)
+    return checked
+
+
+def _extract_edge_record(
+    entity, resolver, schemata: Iterable[str] = DEFAULT_SCHEMATA
+) -> EdgeRecord | None:
     if entity.id is None or not entity.schema.edge:
         return None
-    if not entity.schema.is_a("Representation"):
+    if not any(entity.schema.is_a(name) for name in schemata):
         return None
 
     vertices = _edge_vertices(entity)
@@ -72,7 +95,8 @@ def _extract_edge_record(entity, resolver) -> EdgeRecord | None:
     source = resolver.get_canonical(vertices[0])
     target = resolver.get_canonical(vertices[1])
 
-    roles = sorted(str(value) for value in entity.get("role") if value)
+    # Not every relationship has a role (a Family's is its relationship).
+    roles = sorted(str(value) for value in entity.get("role", quiet=True) if value)
     role = _normalize_role(roles[0] if roles else None)
 
     starts = sorted(str(value) for value in entity.get("startDate") if value)
@@ -156,10 +180,13 @@ def run_dedupe_edges(
     dataset_name: str | None = None,
     max_gap_days: int = 1,
     dry_run: bool = False,
+    schemata: Iterable[str] = DEFAULT_SCHEMATA,
 ) -> None:
-    """Deduplicate relationship edges in resolver (zavod-style)."""
+    """Merge relationship edges of ``schemata`` that are one relationship: the same
+    ends and role, over periods that touch or overlap (zavod-style)."""
     if max_gap_days < 0:
         raise ValueError("--max-gap-days must be >= 0")
+    schemata = edge_schemata(schemata)
 
     configs = find_datasets(dataset_name)
     if not configs:
@@ -177,7 +204,7 @@ def run_dedupe_edges(
     with open_resolver() as resolver:
         records: list[EdgeRecord] = []
         for entity in view.entities():
-            record = _extract_edge_record(entity, resolver)
+            record = _extract_edge_record(entity, resolver, schemata)
             if record is not None:
                 records.append(record)
 
