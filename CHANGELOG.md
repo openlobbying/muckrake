@@ -73,6 +73,16 @@ version can change behaviour.
 
 ### Fixed
 
+- `dedupe-edges` compares each edge with the latest end date of the edges chained
+  before it, not only the last one's, so an edge inside a longer one is merged
+  ([#149](https://github.com/openlobbying/muckrake/issues/149)).
+- `dedupe-edges` reads edges as crawled rather than merged by earlier runs, so an
+  edge crawled later joins the cluster it follows on from, as it would in a single
+  run. Its log and `--dry-run` count only new merges
+  ([#149](https://github.com/openlobbying/muckrake/issues/149)).
+- `dedupe-edges` merges two open-ended edges with the same start date, as it already
+  did an open-ended and a closed one
+  ([#150](https://github.com/openlobbying/muckrake/issues/150)).
 - The cluster web review no longer replaces a judgement made elsewhere (the
   `dedupe` TUI, an import, xref) while the cluster was locked: judging such a
   pair is refused, and the reviewer's queue drops it, as the pair review does
