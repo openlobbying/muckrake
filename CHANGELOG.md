@@ -8,6 +8,10 @@ version can change behaviour.
 
 ### Added
 
+- `dedupe-edges --schema <name>` deduplicates relationships other than
+  `Representation` (`Employment`, `Membership`, `Directorship`…), repeatable; the
+  default is still `Representation`. A schema that isn't a relationship is
+  refused ([#9](https://github.com/openlobbying/muckrake/issues/9)).
 - Statements that an approved NER split creates or rewrites carry how it was
   decided as their `origin`: `ner:automatic`, `ner:model` or `ner:human`
   ([#77](https://github.com/openlobbying/muckrake/issues/77)).
