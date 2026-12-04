@@ -6,6 +6,14 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Changed
+
+- `release-publish` on Postgres streams the release pack's bytes into `COPY` and
+  derives the published columns in SQL, instead of parsing every statement in
+  Python. On 12.4M statements, the publish took 143 s instead of 211 s, and its
+  own CPU time fell from 91 s to 6 s; the published rows are identical
+  ([#91](https://github.com/openlobbying/muckrake/issues/91)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster
