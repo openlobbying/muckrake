@@ -400,7 +400,8 @@ changed or gone as the run's `delta` artifact, `delta.jsonl`:
 with the counts in the stats (`delta: {"ADD": 1, "MOD": 1, "DEL": 1}`). A
 dataset's first run lists every entity as added. If the counting fails (DuckDB
 out of memory, say), the run keeps its status and records `statistics_error`.
-The DuckDB limits are `NOMENKLATURA_DUCKDB_MEMORY` and `NOMENKLATURA_DUCKDB_THREADS`.
+DuckDB uses `NOMENKLATURA_DUCKDB_MEMORY` (1 GB if unset, so it doesn't compete with
+the crawl for memory) and `NOMENKLATURA_DUCKDB_THREADS`.
 
 ### Deleting old artifacts
 

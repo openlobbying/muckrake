@@ -21,10 +21,14 @@ from pathlib import Path
 from typing import Any
 
 from nomenklatura import duck
+from nomenklatura import settings as nk_settings
 
 from muckrake.checks import PACK_COLUMNS, DatasetStats, dataset_stats, load_pack
 
 OPERATIONS = ("ADD", "MOD", "DEL")
+# DuckDB's memory limit for the statistics, in MB, when NOMENKLATURA_DUCKDB_MEMORY
+# isn't set. It spills the rest to disk: 12M statements took 20 s at 2 GB.
+DEFAULT_MEMORY_MB = 1024
 
 
 @dataclass
@@ -87,7 +91,13 @@ def run_statistics(
     """Compute a run's statistics, and write its delta against ``previous_pack``
     (None for a dataset's first usable run, whose entities are all added) to
     ``delta_path`` as JSON lines, ordered by entity ID."""
-    conn = duck.connect(work_dir / "statistics.duckdb", temp_directory=work_dir / "statistics.tmp")
+    conn = duck.connect(
+        work_dir / "statistics.duckdb",
+        # Without a limit DuckDB takes about 80% of RAM, on top of what the crawl
+        # holds: cap it here unless NOMENKLATURA_DUCKDB_MEMORY says otherwise.
+        memory_mb=nk_settings.DUCKDB_MEMORY or DEFAULT_MEMORY_MB,
+        temp_directory=work_dir / "statistics.tmp",
+    )
     try:
         load_pack(conn, pack_path)
         stats = dataset_stats(conn).get(dataset_name, DatasetStats())
