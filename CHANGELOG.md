@@ -6,6 +6,14 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Changed
+
+- plyvel is an optional extra, `muckrake[leveldb]`, needed only by `xref`,
+  `dedupe`, `dedupe-edges` and `export`, which say so when it's missing. Installing
+  muckrake no longer needs the LevelDB headers. A project that runs those
+  commands adds the extra to its dependency
+  ([#54](https://github.com/openlobbying/muckrake/issues/54)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster

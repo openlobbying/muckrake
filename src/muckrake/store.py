@@ -43,9 +43,16 @@ class CombinedDataset(Dataset):
 def get_level_store(dataset_names: Iterable[str], fresh: bool = False) -> LevelDBStore:
     """Get a LevelDB store for processing."""
     # Imported here so only the LevelDB commands (xref, dedupe, dedupe-edges,
-    # export) need a working plyvel/leveldb install; every other command (crawl,
+    # export) need plyvel, from the `leveldb` extra; every other command (crawl,
     # load, release, ...) runs without it.
-    from nomenklatura.store.level import LevelDBStore
+    try:
+        from nomenklatura.store.level import LevelDBStore
+    except ImportError as exc:
+        raise ImportError(
+            "This command needs LevelDB: install muckrake with its leveldb extra "
+            "(`uv add 'muckrake[leveldb]'` or `pip install 'muckrake[leveldb]'`), "
+            "which compiles plyvel against the LevelDB headers."
+        ) from exc
 
     if fresh and LEVEL_PATH.exists():
         shutil.rmtree(LEVEL_PATH)
