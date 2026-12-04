@@ -6,12 +6,105 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- Statements that an approved NER split creates or rewrites carry how it was
+  decided as their `origin`: `ner:automatic`, `ner:model` or `ner:human`
+  ([#77](https://github.com/openlobbying/muckrake/issues/77)).
+- `min_unit_success` in a dataset's config sets the share of a `partial` run's
+  units that must succeed for `release-build` to take it; below it the build
+  fails, unless `--allow-incomplete <dataset>`. `--exclude <dataset>` leaves a
+  dataset out of a release. The manifest records both, and each partial input's
+  `unit_success` ([#52](https://github.com/openlobbying/muckrake/issues/52)).
+- Each usable crawl records statistics about its output (entities by schema and
+  by country, entities with each property) in its stats and manifest, and an
+  entity delta against the previous usable run (`ADD`/`MOD`/`DEL` per entity)
+  as a `delta.jsonl` artifact, with its counts in the stats. Both are computed in
+  DuckDB, in a new `statistics` phase
+  ([#110](https://github.com/openlobbying/muckrake/issues/110)).
+- `dataset.fetch_resource` and `fetch_file` take `cache_days`: a file older than
+  that is downloaded again. Without it, a file is kept for ever, as before, so
+  pass it wherever a URL's content changes
+  ([#41](https://github.com/openlobbying/muckrake/issues/41)).
+- `MUCKRAKE_CACHE_MAX_AGE_DAYS` lengthens every fetcher's `cache_days` to at least
+  that many days, to re-run crawls from an old cache while developing. It never
+  shortens a window or caches what a crawler doesn't
+  ([#39](https://github.com/openlobbying/muckrake/issues/39)).
+- `dataset.rekey(old_id, new_id)` joins an entity's old ID to its new one when a
+  crawler's ID recipe changes, with a positive judgement by `muckrake/rekey`, and
+  `docs/entity-ids.md` says how to keep IDs stable
+  ([#107](https://github.com/openlobbying/muckrake/issues/107)).
+- `type.<type name>` lookups in a dataset's `config.yml` are applied to every
+  value added to an entity from `dataset.make`, before cleaning, as in zavod. The
+  statements they give have `origin="lookup"` and the source's value as
+  `original_value`; a value mapped to nothing is dropped without a warning
+  ([#117](https://github.com/openlobbying/muckrake/issues/117)).
+
+### Changed
+
+- `release-build` names every dataset it can't build from at once (no usable
+  run, or below its floor), instead of stopping at the first.
+- `load` on Postgres sends the packs to `COPY` and derives the rows in SQL, as
+  `release-publish` does (the shared code is now `muckrake.packcopy`), instead of
+  upserting them in batches from Python. When the datasets loaded are most of the
+  table, it builds the table aside and swaps it in, indexing it once: reloading a
+  12.4M-statement dataset took 185 s instead of 40 minutes
+  ([#94](https://github.com/openlobbying/muckrake/issues/94)).
+- A release without NER splits stores no pack of its own: `release-build` checks
+  its input runs' packs in place, and `release-publish` reads them one after the
+  other. Each release used to store another full copy of its inputs (6.7 GB a
+  release for one project). A release with NER splits still writes its pack
+  ([#92](https://github.com/openlobbying/muckrake/issues/92)).
+- `release-publish` on Postgres streams the release pack's bytes into `COPY` and
+  derives the published columns in SQL, instead of parsing every statement in
+  Python. On 12.4M statements, the publish took 143 s instead of 211 s, and its
+  own CPU time fell from 91 s to 6 s; the published rows are identical
+  ([#91](https://github.com/openlobbying/muckrake/issues/91)).
+- `load <dataset>` fails when the dataset doesn't exist or has no statements pack,
+  instead of logging and exiting 0. `load` without a name still skips datasets
+  without a pack, with a warning
+  ([#29](https://github.com/openlobbying/muckrake/issues/29)).
+
+### Removed
+
+- `crawl` no longer quiets its loggers for a dataset named `meetings`, the last
+  project-specific code in muckrake
+  ([#53](https://github.com/openlobbying/muckrake/issues/53)).
+
 ### Fixed
 
 - The cluster web review no longer replaces a judgement made elsewhere (the
   `dedupe` TUI, an import, xref) while the cluster was locked: judging such a
   pair is refused, and the reviewer's queue drops it, as the pair review does
   ([#151](https://github.com/openlobbying/muckrake/issues/151)).
+- An approved NER split applies only to the dataset it was approved for. It used
+  to rewrite the same text in every dataset's statements at `load`, `xref` and
+  `release-build` ([#26](https://github.com/openlobbying/muckrake/issues/26)).
+- A crawl killed outright (the OOM killer, `kill -9`) no longer stays `running`
+  for good. Runs record their host and process ID (new `host` and `pid` columns
+  on `dataset_runs`, added on start-up), and `crawl` and `artifact-prune` mark a
+  run whose process is gone from this machine `failed`, recording the pack and
+  unit ledger it left so `artifact-prune` can delete them later
+  ([#127](https://github.com/openlobbying/muckrake/issues/127)).
+- On SQLite, `dataset_runs` and `releases` use `AUTOINCREMENT`, so deleting the
+  latest run or release no longer hands its ID, and its artifact keys, to the next
+  one. Existing SQLite tables are rebuilt on start-up
+  ([#128](https://github.com/openlobbying/muckrake/issues/128)).
+- A failed `fetch_resource` download no longer leaves a truncated file that later
+  crawls take for the whole one: the file is written beside its place and moved
+  in when complete.
+- `import muckrake` with schema extensions no longer leaves a new
+  `muckrake-ftm-model-*` directory in the temporary directory each time: the
+  merged model goes in one named after a hash of its files, made once and reused
+  ([#143](https://github.com/openlobbying/muckrake/issues/143)). Directories left
+  by earlier versions can be deleted.
+- `.env` is loaded when `muckrake` is imported, before followthemoney and
+  nomenklatura read their settings, so `NOMENKLATURA_*` variables (such as
+  `NOMENKLATURA_DUCKDB_MEMORY`) and `MUCKRAKE_FTM_SCHEMA_PATHS` set there now take
+  effect ([#119](https://github.com/openlobbying/muckrake/issues/119)).
+- `Dataset.run_time` no longer uses the deprecated `datetime.utcnow()`, which
+  warned once per dataset made. The value is the same naive UTC time
+  ([#144](https://github.com/openlobbying/muckrake/issues/144)).
 
 ## [0.7.0] - 2026-12-02
 
