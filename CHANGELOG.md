@@ -6,6 +6,13 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `dataset.rekey(old_id, new_id)` joins an entity's old ID to its new one when a
+  crawler's ID recipe changes, with a positive judgement by `muckrake/rekey`, and
+  `docs/entity-ids.md` says how to keep IDs stable
+  ([#107](https://github.com/openlobbying/muckrake/issues/107)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster
