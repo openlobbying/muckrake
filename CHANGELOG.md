@@ -8,6 +8,10 @@ version can change behaviour.
 
 ### Added
 
+- `dataset.rekey(old_id, new_id)` joins an entity's old ID to its new one when a
+  crawler's ID recipe changes, with a positive judgement by `muckrake/rekey`, and
+  `docs/entity-ids.md` says how to keep IDs stable
+  ([#107](https://github.com/openlobbying/muckrake/issues/107)).
 - `type.<type name>` lookups in a dataset's `config.yml` are applied to every
   value added to an entity from `dataset.make`, before cleaning, as in zavod. The
   statements they give have `origin="lookup"` and the source's value as

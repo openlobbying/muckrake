@@ -145,6 +145,10 @@ the working database's `cache` table for `cache_days=N`) or `dataset.fetch_resou
 (downloaded to `data/datasets/<name>/resources/`). Requests share a session that
 retries with backoff; set `MUCKRAKE_HTTP_MIN_INTERVAL` to rate-limit each host.
 
+Give each entity the same ID on every run, from the source's own identifiers;
+when an ID has to change, `dataset.rekey(old_id, new_id)` joins the two. See
+[Stable entity IDs](docs/entity-ids.md).
+
 A crawler should crash on data it can't interpret rather than emit a guess.
 [Strict crawling](docs/strict-crawling.md) describes how, and the helpers for it:
 `dataset.audit_data(record, ignore=[...])` warns about every field a crawler left

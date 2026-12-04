@@ -13,8 +13,11 @@ from followthemoney.statement.entity import StatementEntity
 from lxml.html import HtmlElement
 from nomenklatura.cache import Cache
 from nomenklatura.db import Session, make_session
+from nomenklatura.judgement import Judgement
+from nomenklatura.resolver import Resolver
 from org_id import make_hashed_id, make_org_id
 
+import muckrake.db  # noqa: F401  (gives org-ids precedence as canonical IDs)
 from muckrake.entity import CrawlEntity
 from muckrake.extract.fetch import fetch_file, fetch_html, fetch_json, fetch_text
 from muckrake.observations import Observations
@@ -91,6 +94,10 @@ def load_config(path: Path) -> FTMDataset:
     return FTMDataset.make(get_dataset_config(load_raw_config(path)))
 
 
+# Who records the judgements of ``Dataset.rekey``.
+REKEY_USER = "muckrake/rekey"
+
+
 class Dataset:
     """A runner context for a specific data source."""
 
@@ -124,6 +131,7 @@ class Dataset:
         self.log = logging.getLogger(self.name)
         self._session: Session | None = None
         self._cache: Cache | None = None
+        self._resolver: Resolver[Any] | None = None
         self._observations = Observations(self.name, self._working_session)
 
     def _working_session(self) -> Session:
@@ -342,12 +350,35 @@ class Dataset:
         """Fetch HTML from a URL, optionally cached."""
         return fetch_html(url, cache=self.cache, cache_days=cache_days, **kwargs)
 
+    def rekey(self, old_id: str, new_id: str) -> None:
+        """Record that ``old_id`` and ``new_id`` are one entity, after a change to
+        how the crawler makes its IDs.
+
+        A positive judgement by ``muckrake/rekey`` in the working database's
+        resolver joins them, so links to the old ID, and judgements made against
+        it, reach the new one. Call it once for each changed ID in the crawl that
+        ships the new recipe, then remove the call: the judgement stays (see
+        docs/entity-ids.md). It does nothing if the two are already one cluster,
+        and fails if a judgement keeps them apart. Committed with the crawl, by
+        ``close()``.
+        """
+        if self._resolver is None:
+            self._resolver = Resolver(self._working_session(), create=True)
+            self._resolver.load_into_memory()
+        resolver = self._resolver
+        if resolver.get_canonical(old_id) == resolver.get_canonical(new_id):
+            return
+        if not resolver.check_candidate(old_id, new_id):
+            raise ValueError(f"Can't rekey {old_id} as {new_id}: a judgement keeps them apart")
+        resolver.decide(old_id, new_id, Judgement.POSITIVE, user=REKEY_USER)
+
     def close(self) -> None:
-        """Close the dataset and commit its cached responses and observations."""
+        """Close the dataset and commit its cached responses, observations and rekeys."""
         if self._session is not None:
             self._session.commit()
             self._session = None
             self._cache = None
+            self._resolver = None
 
 
 def find_datasets(name: str | None = None) -> list[Path]:
