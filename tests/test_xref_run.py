@@ -94,6 +94,55 @@ def test_nothing_is_pruned_when_a_dataset_has_no_pack(
         assert frozenset(("gone-1", "gone-2")) in open_pairs
 
 
+def test_xref_loads_only_the_named_datasets_and_prunes_against_them(
+    two_datasets: tuple[str, str], make_dataset: Callable[..., Any]
+) -> None:
+    first, _ = two_datasets
+    # A configured dataset that was never crawled doesn't stop the prune when it isn't named.
+    make_dataset(write_pack=False)
+    with open_resolver() as resolver:
+        resolver.suggest("one-acme", "two-acme", 0.9, user="muckrake/xref")
+        resolver.suggest("one-acme", "one-zebra", 0.5, user="muckrake/xref")
+
+    run_xref([first], threshold=0.9)
+
+    with open_resolver() as resolver:
+        open_pairs = {
+            frozenset((e.source.id, e.target.id))
+            for e in resolver.all_edges(include_suggestions=True)
+            if e.judgement == Judgement.NO_JUDGEMENT
+        }
+        assert frozenset(("one-acme", "two-acme")) not in open_pairs
+        assert frozenset(("one-acme", "one-zebra")) in open_pairs
+        assert resolver.get_judgement("one-acme", "two-acme") == Judgement.NO_JUDGEMENT
+
+
+def test_xref_refuses_an_unknown_dataset(two_datasets: tuple[str, str]) -> None:
+    with pytest.raises(ValueError, match="Unknown datasets: nowhere"):
+        run_xref(["nowhere"])
+
+
+def test_xref_caps_the_blocking_index_memory(
+    two_datasets: tuple[str, str], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import muckrake.dedupe.dedupe as dedupe_module
+
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(dedupe_module, "nk_xref", lambda *args, **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(dedupe_module.nk_settings, "DUCKDB_MEMORY", None)
+
+    with caplog.at_level("INFO", logger="muckrake.dedupe.dedupe"):
+        run_xref(memory=2000)
+    assert calls[-1]["blocker_options"] == {"memory": 2000}
+    assert "memory limit is 2000 MB" in caplog.text
+
+    caplog.clear()
+    run_xref()
+    # nomenklatura then falls back to NOMENKLATURA_DUCKDB_MEMORY, unset here.
+    assert calls[-1]["blocker_options"] is None
+    assert "No memory limit for the blocking index" in caplog.text
+
+
 def _company(id: str, name: str, number: str) -> dict[str, Any]:
     return {
         "schema": "Company",

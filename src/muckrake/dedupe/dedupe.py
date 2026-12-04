@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from followthemoney import model
+from nomenklatura import settings as nk_settings
 from nomenklatura.db import make_session
 from nomenklatura.judgement import Judgement
 from nomenklatura.matching import DefaultAlgorithm, get_algorithm
@@ -135,17 +136,40 @@ class IdentifierLogic:
         return score
 
 
+def _xref_dataset_names(names: Iterable[str] | None) -> list[str]:
+    """The datasets xref loads: those named, or every configured dataset."""
+    configured = [load_config(config).name for config in find_datasets()]
+    if not names:
+        return configured
+    names = list(dict.fromkeys(names))
+    unknown = [name for name in names if name not in configured]
+    if unknown:
+        raise ValueError(f"Unknown datasets: {', '.join(unknown)}")
+    return names
+
+
 def run_xref(
+    dataset_names: Iterable[str] | None = None,
     limit: int = 50000,
     threshold: float | None = None,
     algorithm: str = DefaultAlgorithm.NAME,
     schema: str | None = None,
     focus_dataset: str | None = None,
+    memory: int | None = None,
     unique_identifiers: Iterable[str] = (),
     merge_identical: bool = False,
     discount_internal: float = 0.7,
 ) -> None:
     """Generate deduplication candidates.
+
+    With ``dataset_names``, only those datasets are loaded, and xref's suggestions
+    about entities outside them are pruned. A project with a configured dataset it
+    doesn't crawl can name the others, as for ``release-build``: otherwise the
+    missing pack stops xref from pruning anything.
+
+    ``memory`` caps the DuckDB blocking index, in MB; without it,
+    ``NOMENKLATURA_DUCKDB_MEMORY`` does, and without that DuckDB takes about 80%
+    of RAM before it spills to disk.
 
     ``unique_identifiers`` (``prop`` or ``prop=pattern``) decide pairs before they
     are scored (see ``IdentifierLogic``); ``merge_identical`` merges pairs that
@@ -155,12 +179,20 @@ def run_xref(
     if merge_identical and not identifiers:
         raise ValueError("--merge-identical needs --unique-identifier")
     heuristic = IdentifierLogic(identifiers, merge=merge_identical) if identifiers else None
-    all_configs = find_datasets()
-    dataset_names = [load_config(c).name for c in all_configs]
+    dataset_names = _xref_dataset_names(dataset_names)
 
     algorithm_type = get_algorithm(algorithm)
     if algorithm_type is None:
         raise ValueError(f"Unknown algorithm: {algorithm}")
+
+    limit_mb = memory or nk_settings.DUCKDB_MEMORY
+    if limit_mb:
+        log.info("The blocking index's DuckDB memory limit is %s MB.", limit_mb)
+    else:
+        log.warning(
+            "No memory limit for the blocking index: DuckDB may take about 80%% of RAM. "
+            "Set --memory or NOMENKLATURA_DUCKDB_MEMORY (in MB)."
+        )
 
     store = get_level_store(dataset_names, fresh=True)
     # nomenklatura keeps an index folder's stopwords and filtered entries from the
@@ -190,6 +222,7 @@ def run_xref(
                 auto_threshold=threshold,
                 algorithm=algorithm_type,
                 focus_datasets={focus_dataset} if focus_dataset else None,
+                blocker_options={"memory": memory} if memory else None,
                 heuristic=heuristic,
                 discount_internal=discount_internal,
                 user=XREF_USER,

@@ -4,8 +4,6 @@ from pathlib import Path
 
 from sqlalchemy.engine import make_url
 
-from muckrake.env import find_env_file, load_env_file
-
 # Base directory of the project
 BASE_PATH = Path(__file__).parent.parent.parent
 
@@ -68,6 +66,25 @@ ENV_VARS: list[EnvVar] = [
         "`model:<name>`, so its decisions are reported apart from people's.",
     ),
     EnvVar(
+        "MUCKRAKE_CACHE_MAX_AGE_DAYS",
+        "unset",
+        "Lengthens every fetcher's `cache_days` to at least this many days, to re-run "
+        "crawls from an old cache while developing. It never shortens a window, nor "
+        "caches what a crawler doesn't. Leave it unset for scheduled crawls.",
+    ),
+    EnvVar(
+        "NOMENKLATURA_DUCKDB_MEMORY",
+        "about 80% of RAM",
+        "Memory limit, in MB (a plain number: `2048`, not `2GB`), of the DuckDB that "
+        "`release-build`'s checks and `xref`'s blocking index use. DuckDB spills to disk "
+        "past it. `xref --memory` overrides it.",
+    ),
+    EnvVar(
+        "NOMENKLATURA_DUCKDB_THREADS",
+        "one per core",
+        "Threads for the same DuckDB.",
+    ),
+    EnvVar(
         "MUCKRAKE_HTTP_MIN_INTERVAL",
         "`0`",
         "Minimum seconds between HTTP requests to the same host (politeness rate limit).",
@@ -112,12 +129,6 @@ def _normalize_database_url(url: str | None) -> str | None:
     if url.startswith("postgresql://") and "+psycopg" not in url:
         return "postgresql+psycopg://" + url[len("postgresql://") :]
     return url
-
-
-if os.getenv("ENVIRONMENT") != "production":
-    env_file = find_env_file()
-    if env_file is not None:
-        load_env_file(env_file)
 
 
 def _current_data_path() -> Path:

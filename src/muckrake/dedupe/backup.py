@@ -109,6 +109,63 @@ class _Clusters:
         return None
 
 
+def _cluster_ids_here(resolver: Resolver, edges: list[Edge]) -> dict[str, str]:
+    """The file's cluster IDs (``NK-``) to use this resolver's ID for instead.
+
+    xref gives each cluster it makes a new ``NK-`` ID, so a cluster exported from
+    one database and rebuilt by xref in another has a different ID in each.
+    Imported as it is, the file's ID would join the cluster here as a second
+    canonical ID, and might replace the published one. So a file cluster stands
+    for a cluster here when the one here already joins two or more of its
+    entities, and none of its other entities are merged elsewhere here: the
+    judgements against the file's ID are made against the ID here. A file
+    cluster with only one entity merged here keeps its ID, so two such clusters
+    aren't joined before the import checks them. Real entity IDs (an org-id, say)
+    are never renamed.
+    """
+    file_clusters = _Clusters()
+    for edge in edges:
+        if edge.judgement == Judgement.POSITIVE:
+            file_clusters.union(edge.source.id, edge.target.id)
+    members: dict[str, set[str]] = defaultdict(set)
+    for node in list(file_clusters.parent):
+        members[file_clusters.find(node)].add(node)
+
+    renames: dict[str, str] = {}
+    for nodes in members.values():
+        cluster_ids = {node for node in nodes if node.startswith(Identifier.PREFIX)}
+        merged_here = [
+            canonical
+            for node in nodes - cluster_ids
+            if (canonical := resolver.get_canonical(node)) != node
+        ]
+        if len(merged_here) < 2 or len(set(merged_here)) != 1:
+            continue
+        for cluster_id in cluster_ids:
+            # An ID already here (from an earlier import, say) is used as it is.
+            if len(resolver.connected(Identifier.get(cluster_id))) <= 1:
+                renames[cluster_id] = merged_here[0]
+    return renames
+
+
+def _renamed(edge: Edge, renames: dict[str, str]) -> Edge | None:
+    """The edge with the IDs ``renames`` gives, or None when it then joins an ID to
+    itself (an edge between the file's cluster ID and the one here)."""
+    source, target = (renames.get(node.id, node.id) for node in (edge.source, edge.target))
+    if (source, target) == (edge.source.id, edge.target.id):
+        return edge
+    if source == target:
+        return None
+    return Edge(
+        source,
+        target,
+        judgement=edge.judgement,
+        score=edge.score,
+        user=edge.user,
+        created_at=edge.created_at,
+    )
+
+
 def import_judgements(resolver: Resolver, path: Path) -> ImportResult:
     """Add judgements from an export without overriding the decisions made here.
 
@@ -119,13 +176,16 @@ def import_judgements(resolver: Resolver, path: Path) -> ImportResult:
     A negative or unsure judgement is imported only if its pair isn't judged here
     yet and, when it's against a canonical ID, that cluster is here or imported. A
     pair with only a suggestion takes the exported judgement. Each blocked merge or
-    judgement is logged.
+    judgement is logged. A cluster the file and this database both have, under
+    different ``NK-`` IDs, keeps the ID it has here (see ``_cluster_ids_here``).
     """
     edges: list[Edge] = []
     with _open(path, write=False) as fh:
         for line in fh:
             if line.strip():
                 edges.append(Edge.from_dict(json.loads(line)))
+    renames = _cluster_ids_here(resolver, edges)
+    edges = [renamed for edge in edges if (renamed := _renamed(edge, renames)) is not None]
 
     # The clusters and blockers here, as the file's merges grow them.
     clusters = _Clusters()
