@@ -6,6 +6,14 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `type.<type name>` lookups in a dataset's `config.yml` are applied to every
+  value added to an entity from `dataset.make`, before cleaning, as in zavod. The
+  statements they give have `origin="lookup"` and the source's value as
+  `original_value`; a value mapped to nothing is dropped without a warning
+  ([#117](https://github.com/openlobbying/muckrake/issues/117)).
+
 ### Fixed
 
 - `import muckrake` with schema extensions no longer leaves a new

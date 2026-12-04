@@ -43,6 +43,29 @@ How much of a source a crawler must account for depends on the source.
 
 Never only log: a log line nobody reads is a silent gap.
 
+Entities from `dataset.make` warn about values their property type rejects (a
+date like `31.02.2020`) or that are too long. When you've looked at such a value
+and know what it means, fix it once in `config.yml` with a `type.<type name>`
+lookup rather than in crawler code: the value is mapped before cleaning, and the
+statement keeps the source's text as `original_value`, with `origin: lookup`.
+
+```yaml
+lookups:
+  type.date:
+    options:
+      - match: "31.02.2020"
+        value: "2020-02-29"
+      - match: "necunoscut"   # "unknown": no date, by decision
+        value: null
+  type.country:
+    options:
+      - match: "Moldova and Romania"
+        values: [md, ro]
+```
+
+A value mapped to nothing is dropped without a warning: the config records the
+decision.
+
 ## Structured records: pop, then audit
 
 For records that arrive as dicts (JSON objects, CSV or spreadsheet rows, XML
