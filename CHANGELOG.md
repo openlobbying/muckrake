@@ -6,6 +6,14 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `xref --unique-identifier PROP[=PATTERN]` decides pairs on identifiers before
+  scoring them: two entities with different values (and none in common) aren't
+  suggested, and with `--merge-identical` two sharing a value are merged by
+  `muckrake/xref-logic`. `--discount-internal` exposes the factor applied to pairs
+  within one dataset ([#106](https://github.com/openlobbying/muckrake/issues/106)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster

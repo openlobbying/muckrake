@@ -7,7 +7,7 @@ that an application can show them together.
 muckrake uses the [`nomenklatura`](https://github.com/opensanctions/nomenklatura)
 resolver. `uv run muckrake xref` generates suggestions for pairs of records that
 may be the same entity and stores them in the `resolver` table in the working
-database. Before it writes new suggestions, `xref` removes its own open ones whose entities are no longer in the store, for example composites replaced by NER splits. Judgements and other users' suggestions are never removed, and if any dataset has no pack nothing is removed. It builds its blocking index in `data/xref-index/` from empty each time. `uv run muckrake dedupe` opens nomenklatura's terminal UI for reviewing
+database. Before it writes new suggestions, `xref` removes its own open ones whose entities are no longer in the store, for example composites replaced by NER splits. Judgements and other users' suggestions are never removed, and if any dataset has no pack nothing is removed. It builds its blocking index in `data/xref-index/` from empty each time. `xref --unique-identifier registrationNumber` (repeatable, optionally `prop=pattern` to compare only one register's values) skips pairs whose values of that property are on both sides and share none; with `--merge-identical`, pairs that share a value are merged by `muckrake/xref-logic` instead of suggested. Merging is opt-in: a project that wants every merge reviewed leaves it off. `uv run muckrake dedupe` opens nomenklatura's terminal UI for reviewing
 them (match, no match, unsure or skip). `xref`, the `dedupe` TUI and
 `dedupe-edges` build a LevelDB store first, so they need `plyvel` (see the main
 README's installation notes). Set `MUCKRAKE_PROFILE_URL` to show a link to each

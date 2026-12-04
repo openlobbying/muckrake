@@ -155,12 +155,24 @@ Usage: muckrake xref [OPTIONS]
   Generate deduplication candidates.
 
 Options:
-  -l, --limit INTEGER       Candidate limit
-  -t, --threshold FLOAT     Auto-merge threshold
-  -a, --algorithm TEXT      Algorithm
-  -s, --schema TEXT         Filter by schema
-  -f, --focus-dataset TEXT  Focus on a dataset
-  --help                    Show this message and exit.
+  -l, --limit INTEGER             Candidate limit
+  -t, --threshold FLOAT           Auto-merge threshold
+  -a, --algorithm TEXT            Algorithm
+  -s, --schema TEXT               Filter by schema
+  -f, --focus-dataset TEXT        Focus on a dataset
+  --unique-identifier PROP[=PATTERN]
+                                  A property whose values identify one entity
+                                  (registrationNumber, say), optionally only the values
+                                  matching PATTERN (one register's numbers). Pairs with
+                                  values on both sides and none in common aren't
+                                  suggested. Repeat for several.
+  --merge-identical               Merge pairs that share a --unique-identifier value, as
+                                  muckrake/xref-logic, instead of suggesting them for
+                                  review.
+  --discount-internal FLOAT RANGE
+                                  Factor applied to the score of pairs whose entities
+                                  share a dataset.  [default: 0.7; 0<=x<=1]
+  --help                          Show this message and exit.
 ```
 
 ## `muckrake xref-prune`

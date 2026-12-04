@@ -363,7 +363,39 @@ def export(output, dataset):
 @click.option("--algorithm", "-a", default=DefaultAlgorithm.NAME, help="Algorithm")
 @click.option("--schema", "-s", help="Filter by schema")
 @click.option("--focus-dataset", "-f", "focus_dataset", help="Focus on a dataset")
-def xref(limit, threshold, algorithm, schema, focus_dataset):
+@click.option(
+    "--unique-identifier",
+    "unique_identifiers",
+    multiple=True,
+    metavar="PROP[=PATTERN]",
+    help="A property whose values identify one entity (registrationNumber, say), "
+    "optionally only the values matching PATTERN (one register's numbers). Pairs with "
+    "values on both sides and none in common aren't suggested. Repeat for several.",
+)
+@click.option(
+    "--merge-identical",
+    is_flag=True,
+    default=False,
+    help="Merge pairs that share a --unique-identifier value, as muckrake/xref-logic, "
+    "instead of suggesting them for review.",
+)
+@click.option(
+    "--discount-internal",
+    type=click.FloatRange(0, 1),
+    default=0.7,
+    show_default=True,
+    help="Factor applied to the score of pairs whose entities share a dataset.",
+)
+def xref(
+    limit,
+    threshold,
+    algorithm,
+    schema,
+    focus_dataset,
+    unique_identifiers,
+    merge_identical,
+    discount_internal,
+):
     """Generate deduplication candidates."""
     try:
         run_xref(
@@ -372,6 +404,9 @@ def xref(limit, threshold, algorithm, schema, focus_dataset):
             algorithm=algorithm,
             schema=schema,
             focus_dataset=focus_dataset,
+            unique_identifiers=unique_identifiers,
+            merge_identical=merge_identical,
+            discount_internal=discount_internal,
         )
     except Exception as e:
         log.exception(e)
