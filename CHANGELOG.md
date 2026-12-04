@@ -8,6 +8,11 @@ version can change behaviour.
 
 ### Added
 
+- `min_unit_success` in a dataset's config sets the share of a `partial` run's
+  units that must succeed for `release-build` to take it; below it the build
+  fails, unless `--allow-incomplete <dataset>`. `--exclude <dataset>` leaves a
+  dataset out of a release. The manifest records both, and each partial input's
+  `unit_success` ([#52](https://github.com/openlobbying/muckrake/issues/52)).
 - Each usable crawl records statistics about its output (entities by schema and
   by country, entities with each property) in its stats and manifest, and an
   entity delta against the previous usable run (`ADD`/`MOD`/`DEL` per entity)
@@ -34,6 +39,8 @@ version can change behaviour.
 
 ### Changed
 
+- `release-build` names every dataset it can't build from at once (no usable
+  run, or below its floor), instead of stopping at the first.
 - `load` on Postgres sends the packs to `COPY` and derives the rows in SQL, as
   `release-publish` does (the shared code is now `muckrake.packcopy`), instead of
   upserting them in batches from Python. When the datasets loaded are most of the

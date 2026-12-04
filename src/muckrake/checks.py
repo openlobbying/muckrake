@@ -110,6 +110,27 @@ def load_assertions(config_path: Path) -> list[Assertion]:
         raise ValueError(f"Invalid assertions in {config_path}: {exc}") from exc
 
 
+def load_unit_floor(config_path: Path) -> float | None:
+    """The ``min_unit_success`` of a dataset's config: the share of a run's units
+    that must succeed (or be carried over) for ``release-build`` to take a
+    ``partial`` run. Like ``assertions:``, it sits at the top level of the file or
+    inside its ``dataset:`` block."""
+    raw = load_raw_config(config_path)
+    value = raw.get("min_unit_success", get_dataset_config(raw).get("min_unit_success"))
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value <= 1:
+        raise ValueError(f"Invalid min_unit_success in {config_path}: {value!r} (0 to 1)")
+    return float(value)
+
+
+def unit_success(units: dict[str, Any]) -> float:
+    """The share of a run's units that succeeded or were carried over (1 with none)."""
+    done = units.get("succeeded", 0) + units.get("carried", 0)
+    total = done + units.get("failed", 0)
+    return done / total if total else 1.0
+
+
 def parse_assertions(config: Any) -> list[Assertion]:
     if not isinstance(config, dict):
         raise ValueError("`assertions` must be a mapping of `min` and/or `max`")

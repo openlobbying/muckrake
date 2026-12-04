@@ -608,19 +608,38 @@ def ner_import(path):
     help="Build even if DATASET fails a `min` assertion; the manifest records the "
     "override. Repeat for several datasets.",
 )
-def release_build(dataset_name, notes, allow_failed_assertions):
+@click.option(
+    "--allow-incomplete",
+    "allow_incomplete",
+    multiple=True,
+    metavar="DATASET",
+    help="Build even if DATASET's partial run is below its min_unit_success; the "
+    "manifest records the override. Repeat for several datasets.",
+)
+@click.option(
+    "--exclude",
+    multiple=True,
+    metavar="DATASET",
+    help="Leave DATASET out of the release (one with no successful run, say); the "
+    "manifest records it. Repeat for several datasets.",
+)
+def release_build(dataset_name, notes, allow_failed_assertions, allow_incomplete, exclude):
     """Build an immutable release artifact from dataset runs.
 
-    Each dataset's statements are checked against the `assertions:` in its
-    config, and entity references are checked against the release. A failed
-    `min` assertion fails the build; failed `max` assertions and broken
-    references are logged and recorded in the release manifest.
+    Each dataset needs a successful or partial run, and a partial run as many
+    successful units as its config's `min_unit_success` asks. Each dataset's
+    statements are checked against the `assertions:` in its config, and entity
+    references against the release. A failed `min` assertion fails the build;
+    failed `max` assertions and broken references are logged and recorded in
+    the release manifest.
     """
     try:
         release_id = run_release_build(
             dataset_name or None,
             notes=notes,
             allow_failed_assertions=allow_failed_assertions,
+            allow_incomplete=allow_incomplete,
+            exclude=exclude,
         )
         click.echo(f"Built release {release_id}")
     except Exception as e:

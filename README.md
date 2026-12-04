@@ -360,6 +360,14 @@ To build anyway, pass `--allow-failed-assertions <dataset>` (repeat it for more
 datasets). The manifest lists the override under `overrides`, with the `min`
 assertions it let through.
 
+A dataset needs a `succeeded` or `partial` run to be in a release, or the build
+fails naming it; `--exclude <dataset>` leaves it out instead. A `partial` run
+can also be held to a floor: `min_unit_success: 0.9` in its `config.yml` (at
+the top level or in `dataset:`) fails the build when fewer than 90% of the run's
+units succeeded or were carried over, unless you pass `--allow-incomplete
+<dataset>`. Each exclusion and override is in the manifest's `overrides`, and a
+partial run's share is in its `incomplete` entry (`unit_success`).
+
 `release-build` also checks every entity reference (an entity-typed property, such
 as `Ownership:asset`) against the whole release, using the working database's
 resolver, which `release-publish` copies: a reference to an ID merged into an
