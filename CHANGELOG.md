@@ -8,6 +8,10 @@ version can change behaviour.
 
 ### Added
 
+- `xref <names...>` loads only the named datasets, and prunes stale suggestions
+  against them. A configured dataset that has never been crawled no longer has to
+  stop the prune: leave it out
+  ([#134](https://github.com/openlobbying/muckrake/issues/134)).
 - `dedupe-edges --schema <name>` deduplicates relationships other than
   `Representation` (`Employment`, `Membership`, `Directorship`…), repeatable; the
   default is still `Representation`. A schema that isn't a relationship is

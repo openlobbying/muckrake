@@ -290,7 +290,8 @@ uv run muckrake dedupe-edges  # merge duplicate relationship edges (--schema), n
 
 Decisions are stored in the resolver table in the working database and applied
 when a release is published. `xref` considers at most 50,000 candidate pairs per
-run (`--limit`). Set `MUCKRAKE_PROFILE_URL` to show a link to each entity in your
+run (`--limit`), across every dataset or the ones named (`xref <names...>`). Set
+`MUCKRAKE_PROFILE_URL` to show a link to each entity in your
 own application in the review UI. These commands, and `export`, need LevelDB (see
 [Installation](#installation)). muckrake also provides the backend for a
 multi-user web review UI, which an application can build on; see the
