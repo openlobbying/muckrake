@@ -28,6 +28,11 @@ version can change behaviour.
 
 ### Changed
 
+- `release-publish` on Postgres streams the release pack's bytes into `COPY` and
+  derives the published columns in SQL, instead of parsing every statement in
+  Python. On 12.4M statements, the publish took 143 s instead of 211 s, and its
+  own CPU time fell from 91 s to 6 s; the published rows are identical
+  ([#91](https://github.com/openlobbying/muckrake/issues/91)).
 - `load <dataset>` fails when the dataset doesn't exist or has no statements pack,
   instead of logging and exiting 0. `load` without a name still skips datasets
   without a pack, with a warning
