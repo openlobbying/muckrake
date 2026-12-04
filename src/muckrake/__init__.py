@@ -1,8 +1,23 @@
+import hashlib
 import importlib.util
 import os
 import shutil
 import tempfile
 from pathlib import Path
+
+from muckrake.env import find_env_file, load_env_file
+
+
+def _load_env() -> None:
+    # Load .env first, before anything imports followthemoney or nomenklatura:
+    # both read their settings from the environment once, when imported, so
+    # NOMENKLATURA_* and FTM_* values loaded later are ignored. It also has to
+    # precede _configure_ftm_model_path(), which reads MUCKRAKE_FTM_SCHEMA_PATHS.
+    if os.getenv("ENVIRONMENT") == "production":
+        return
+    env_file = find_env_file()
+    if env_file is not None:
+        load_env_file(env_file)
 
 
 def _iter_extension_dirs() -> list[Path]:
@@ -44,16 +59,38 @@ def _configure_ftm_model_path() -> None:
     if schema_dir is None or not extension_dirs:
         return
 
-    merged_dir = Path(tempfile.mkdtemp(prefix="muckrake-ftm-model-"))
-    shutil.copytree(schema_dir, merged_dir, dirs_exist_ok=True)
+    # The merged model's files by name: FtM's, then each extension's, a later file
+    # replacing an earlier one of the same name.
+    files = {path.name: path for path in schema_dir.iterdir() if path.is_file()}
     for extension_dir in extension_dirs:
         for pattern in ("*.yaml", "*.yml"):
             for extension in sorted(extension_dir.glob(pattern)):
-                shutil.copy2(extension, merged_dir / extension.name)
+                files[extension.name] = extension
+
+    # Every process imports muckrake, so the directory is named after what it holds
+    # and reused: the same model is merged once, not once per process.
+    digest = hashlib.sha256()
+    for name, path in sorted(files.items()):
+        digest.update(name.encode() + b"\0" + path.read_bytes() + b"\0")
+    merged_dir = Path(tempfile.gettempdir()) / f"muckrake-ftm-model-{digest.hexdigest()[:16]}"
+    if not merged_dir.is_dir():
+        # Built aside and renamed into place, so a process starting at the same
+        # time never reads a half-copied model.
+        building = Path(tempfile.mkdtemp(prefix=f"{merged_dir.name}-", dir=merged_dir.parent))
+        for name, path in files.items():
+            shutil.copy2(path, building / name)
+        try:
+            building.rename(merged_dir)
+        except OSError:
+            # Another process got there first.
+            shutil.rmtree(building)
+            if not merged_dir.is_dir():
+                raise
 
     os.environ["FTM_MODEL_PATH"] = str(merged_dir)
 
 
+_load_env()
 _configure_ftm_model_path()
 
 
