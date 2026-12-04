@@ -6,6 +6,12 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- Statements that an approved NER split creates or rewrites carry how it was
+  decided as their `origin`: `ner:automatic`, `ner:model` or `ner:human`
+  ([#77](https://github.com/openlobbying/muckrake/issues/77)).
+
 ### Fixed
 
 - An approved NER split applies only to the dataset it was approved for. It used

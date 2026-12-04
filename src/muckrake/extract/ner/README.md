@@ -119,7 +119,13 @@ So reruns with unchanged input + extractor configuration are idempotent.
 - generated IDs use source dataset prefix + extracted `name` (for example `<prefix>-...`),
 - if there is no matching candidate, loading behaves exactly as before.
 
-Only candidates with `status = approved` are applied.
+Only candidates with `status = approved` are applied, and only to the dataset
+they were approved for.
+
+Every statement an approved split creates or rewrites has its `origin` set to how
+the split was decided: `ner:automatic` (by `ner-review --auto`), `ner:model` (a
+`model:` reviewer) or `ner:human`. The origin reaches the published database, so
+an application can label or leave out entities a person never checked.
 
 As with dedupe decisions, the source statements are left unchanged; approved
 candidates change what is materialized from them. When several approved
