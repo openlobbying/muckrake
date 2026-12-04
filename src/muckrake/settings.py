@@ -4,8 +4,6 @@ from pathlib import Path
 
 from sqlalchemy.engine import make_url
 
-from muckrake.env import find_env_file, load_env_file
-
 # Base directory of the project
 BASE_PATH = Path(__file__).parent.parent.parent
 
@@ -112,12 +110,6 @@ def _normalize_database_url(url: str | None) -> str | None:
     if url.startswith("postgresql://") and "+psycopg" not in url:
         return "postgresql+psycopg://" + url[len("postgresql://") :]
     return url
-
-
-if os.getenv("ENVIRONMENT") != "production":
-    env_file = find_env_file()
-    if env_file is not None:
-        load_env_file(env_file)
 
 
 def _current_data_path() -> Path:
