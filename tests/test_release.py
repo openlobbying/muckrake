@@ -9,9 +9,10 @@ from sqlalchemy import inspect, text
 
 from muckrake import settings
 from muckrake.artifacts import get_artifact_store
-from muckrake.db import init_database
+from muckrake.db import get_dataset_run_artifacts_table, init_database
 from muckrake.release import (
     get_release,
+    get_release_artifact,
     list_releases,
     run_release_build,
     run_release_publish,
@@ -74,7 +75,8 @@ def test_release_records_build_and_publish_timings(make_dataset):
     assert built.built_at is not None and built.published_at is None
     timings = json.loads(built.stats_json)["timings"]
     assert set(timings) == {"build"}
-    assert {"ner_plan", "write_pack", "checks", "store_pack", "total"} == set(timings["build"])
+    # No NER split applies, so the release stores no pack of its own.
+    assert {"ner_plan", "write_pack", "checks", "total"} == set(timings["build"])
 
     run_release_publish(release_id)
     published = get_release(release_id)
@@ -199,17 +201,20 @@ def test_artifacts_over_2_gib_are_recorded():
     finish_dataset_run(run.id, "succeeded")
 
 
-def _release_pack(release_id: int) -> Path:
-    from muckrake.release import get_release_artifact
+def _manifest(release_id: int) -> dict:
+    path = get_artifact_store().resolve_path(f"releases/{release_id}/manifest.json")
+    return json.loads(path.read_text())
 
+
+def _release_pack(release_id: int) -> Path:
     artifact = get_release_artifact(release_id, artifact_type="statements_pack")
     assert artifact is not None
     return get_artifact_store().resolve_path(artifact["storage_key"])
 
 
-def test_release_pack_is_its_inputs_end_to_end(make_dataset):
-    # Without NER replacements nothing changes, so the packs are copied, not
-    # parsed and written again: one header, then each pack's rows as they are.
+def test_release_without_ner_splits_is_published_from_its_inputs(make_dataset):
+    # #92: with nothing to change, a release stores no copy of its inputs' packs;
+    # its checks and publish read them in place, one after the other.
     first, first_pack = make_dataset([{"schema": "Company", "properties": {"name": ["ACME Ltd"]}}])
     second, second_pack = make_dataset([{"schema": "Person", "properties": {"name": ["Jane Doe"]}}])
     _register_successful_run(first, first_pack)
@@ -217,20 +222,32 @@ def test_release_pack_is_its_inputs_end_to_end(make_dataset):
 
     release_id = run_release_build([first, second])
 
-    header, *first_rows = first_pack.read_text().splitlines()
-    _, *second_rows = second_pack.read_text().splitlines()
-    assert _release_pack(release_id).read_text().splitlines() == [
-        header,
-        *first_rows,
-        *second_rows,
-    ]
-    # Written inside the artifact store and moved into place, not in /tmp.
+    assert get_release_artifact(release_id, artifact_type="statements_pack") is None
+    store = get_artifact_store()
+    assert not store.resolve_path(f"releases/{release_id}/statements.pack.csv").exists()
+    manifest = _manifest(release_id)
+    assert manifest["artifacts"] == []
+    assert [run["entity_count"] for run in manifest["dataset_runs"]] == [1, 1]
     assert list((get_artifact_store().root / "tmp").iterdir()) == []
     run_release_publish(release_id)
     assert {e.caption for e in _published_entities(first) + _published_entities(second)} == {
         "ACME Ltd",
         "Jane Doe",
     }
+
+
+def test_a_release_whose_input_pack_was_pruned_is_not_published(make_dataset):
+    name, pack_path = make_dataset([{"schema": "Company", "properties": {"name": ["ACME Ltd"]}}])
+    run_id = _register_successful_run(name, pack_path)
+    release_id = run_release_build([name])
+    table = get_dataset_run_artifacts_table()
+    with init_database().begin() as conn:
+        conn.execute(
+            table.update().where(table.c.dataset_run_id == run_id).values(deleted_at="now")
+        )
+
+    with pytest.raises(ValueError, match=f"input run {run_id} .* was it pruned"):
+        run_release_publish(release_id)
 
 
 def test_release_build_rejects_a_pack_with_another_header(make_dataset, monkeypatch):

@@ -1,7 +1,7 @@
 """Delete the artifacts of dataset runs and releases that nothing needs any more.
 
-Every crawl keeps a statements pack and every release another, so the artifact
-directory grows with each run. ``plan_prune`` decides what to keep; everything
+Every crawl keeps a statements pack (and a release with NER splits another), so
+the artifact directory grows with each run. ``plan_prune`` decides what to keep; everything
 else's artifacts can go. Kept, whatever their age:
 
 - releases: the published one, any still building, and the ``keep_releases``

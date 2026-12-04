@@ -304,6 +304,11 @@ def run_release_build(
             add_release_input(release.id, run_id, dataset_name)
             with timer.phase("ner_plan"):
                 plans.append(plan_replacements(dataset_name, pack_path, candidates))
+        # With an NER split to apply, the release's statements differ from its
+        # inputs', so it gets a pack of its own. Without one, its statements are
+        # its inputs' packs one after the other: those are checked and published
+        # in place, and no copy is stored.
+        pack_paths = [path for _, _, path in dataset_runs]
         with timer.phase("write_pack"):
             if any(plans):
                 with open(temp_pack, "w") as fh:
@@ -316,28 +321,39 @@ def run_release_build(
                         ):
                             writer.write(stmt)
                     writer.close()
+                pack_paths = [temp_pack]
             else:
-                # No statement changes, so the release pack is its inputs end to end.
-                _concatenate_packs([path for _, _, path in dataset_runs], temp_pack)
+                for path in pack_paths:
+                    _check_pack(path)
 
         with timer.phase("checks"):
-            checks = run_checks(temp_pack, temp_dir, get_linker())
+            checks = run_checks(pack_paths, temp_dir, get_linker())
         results = _check_release(checks, assertions, allowed)
 
-        with timer.phase("store_pack"):
-            stored_pack = store.put_file(
-                temp_pack, f"{storage_prefix}/statements.pack.csv", move=True
+        stored_packs: list[dict[str, Any]] = []
+        if pack_paths == [temp_pack]:
+            with timer.phase("store_pack"):
+                stored_pack = store.put_file(
+                    temp_pack, f"{storage_prefix}/statements.pack.csv", move=True
+                )
+            add_release_artifact(
+                release.id,
+                artifact_type="statements_pack",
+                storage_backend=stored_pack.storage_backend,
+                storage_key=stored_pack.storage_key,
+                content_type="text/csv",
+                sha256=stored_pack.sha256,
+                size_bytes=stored_pack.size_bytes,
+                metadata={"dataset_names": [name for name, _, _ in dataset_runs]},
             )
-        add_release_artifact(
-            release.id,
-            artifact_type="statements_pack",
-            storage_backend=stored_pack.storage_backend,
-            storage_key=stored_pack.storage_key,
-            content_type="text/csv",
-            sha256=stored_pack.sha256,
-            size_bytes=stored_pack.size_bytes,
-            metadata={"dataset_names": [name for name, _, _ in dataset_runs]},
-        )
+            stored_packs.append(
+                {
+                    "artifact_type": "statements_pack",
+                    "storage_key": stored_pack.storage_key,
+                    "sha256": stored_pack.sha256,
+                    "size_bytes": stored_pack.size_bytes,
+                }
+            )
 
         manifest = {
             "release_id": release.id,
@@ -367,14 +383,8 @@ def run_release_build(
                 }
                 for name in sorted(allowed)
             ],
-            "artifacts": [
-                {
-                    "artifact_type": "statements_pack",
-                    "storage_key": stored_pack.storage_key,
-                    "sha256": stored_pack.sha256,
-                    "size_bytes": stored_pack.size_bytes,
-                }
-            ],
+            # Empty when the release is its inputs' packs (``dataset_runs``).
+            "artifacts": stored_packs,
         }
         stored_manifest = store.put_json(manifest, f"{storage_prefix}/manifest.json")
         add_release_artifact(
@@ -402,28 +412,18 @@ def run_release_build(
     return release.id
 
 
-def _concatenate_packs(paths: list[Path], target: Path) -> None:
-    """Write the packs at ``paths`` one after the other into ``target``, with one header.
-
-    Copying bytes skips parsing and re-serialising every statement. It keeps what
-    a rewrite would drop: repeats of a statement (``PackStatementWriter`` keeps
-    the last within a batch) and statements of unknown properties, which reading
-    the pack skips. Publishing deduplicates and reads the pack the same way, so
-    the published data is the same.
-    """
+def _check_pack(path: Path) -> None:
+    """Fail unless ``path`` is a complete statements pack: the expected header, and
+    a final newline (a pack cut off mid-row is from a crawl that didn't finish)."""
     header = pack_header()
-    with target.open("wb") as out:
-        out.write(header)
-        for path in paths:
-            with path.open("rb") as fh:
-                if fh.readline() != header:
-                    raise ValueError(f"{path} isn't a statements pack with the expected header")
-                shutil.copyfileobj(fh, out, 16 * 1024 * 1024)
-                fh.seek(0, 2)
-                if fh.tell() > len(header):
-                    fh.seek(-1, 2)
-                    if fh.read(1) != b"\n":
-                        raise ValueError(f"{path} doesn't end with a newline: is it truncated?")
+    with path.open("rb") as fh:
+        if fh.readline() != header:
+            raise ValueError(f"{path} isn't a statements pack with the expected header")
+        fh.seek(0, 2)
+        if fh.tell() > len(header):
+            fh.seek(-1, 2)
+            if fh.read(1) != b"\n":
+                raise ValueError(f"{path} doesn't end with a newline: is it truncated?")
 
 
 def run_release_publish(release_id: int) -> None:
@@ -434,22 +434,18 @@ def run_release_publish(release_id: int) -> None:
     if release.status not in {"built", "published", "superseded"}:
         raise ValueError(f"Release {release_id} is not ready to publish (status={release.status})")
 
-    artifact = get_release_artifact(release_id, artifact_type="statements_pack")
-    if artifact is None:
-        raise ValueError(f"Release {release_id} has no statements artifact")
-
     release_inputs = get_release_inputs(release_id)
     if not release_inputs:
         raise ValueError(f"Release {release_id} has no dataset inputs")
 
     dataset_names = [str(item["dataset_name"]) for item in release_inputs]
-    pack_path = get_artifact_store().resolve_path(str(artifact["storage_key"]))
+    pack_paths = _release_packs(release_id, release_inputs)
 
     timer = PhaseTimer(f"release-publish {release_id}")
     try:
         with timer.phase("copy_resolver"):
             _copy_resolver_state()
-        _load_release_into_published_db(dataset_names, pack_path, timer)
+        _load_release_into_published_db(dataset_names, pack_paths, timer)
         update_release(
             release_id, status="published", published=True, timings={"publish": timer.stats()}
         )
@@ -465,30 +461,50 @@ def run_release_publish(release_id: int) -> None:
     log.info("Release published: release_id=%s", release_id)
 
 
+def _release_packs(release_id: int, release_inputs: list[dict[str, Any]]) -> list[Path]:
+    """The packs a release's statements are in: its own, or else its input runs',
+    in the order it was built from them."""
+    store = get_artifact_store()
+    artifact = get_release_artifact(release_id, artifact_type="statements_pack")
+    if artifact is not None:
+        return [store.resolve_path(str(artifact["storage_key"]))]
+    paths = []
+    for item in release_inputs:
+        run_artifact = get_dataset_run_artifact(int(item["dataset_run_id"]))
+        if run_artifact is None:
+            raise ValueError(
+                f"Release {release_id}'s input run {item['dataset_run_id']} "
+                f"({item['dataset_name']}) has no statements pack: was it pruned?"
+            )
+        paths.append(store.resolve_path(run_artifact.storage_key))
+    return paths
+
+
 def _load_release_into_published_db(
-    dataset_names: list[str], pack_path: Path, timer: PhaseTimer
+    dataset_names: list[str], pack_paths: list[Path], timer: PhaseTimer
 ) -> None:
     engine = init_published_database(PUBLISHED_SQL_URI)
     store = get_sql_store(dataset_names, uri=PUBLISHED_SQL_URI)
 
     if is_postgres_uri(PUBLISHED_SQL_URI):
-        _swap_in_release_postgres(engine, store.linker, pack_path, timer)
+        _swap_in_release_postgres(engine, store.linker, pack_paths, timer)
         return
 
     # Clear and rewrite in one transaction, so readers keep seeing the previous
     # release until this one commits, and a failure leaves it in place.
     with timer.phase("write"), store.writer() as writer:
         writer.replace()
-        with pack_path.open("rb") as fh:
-            for stmt in read_pack_statements(fh):
-                writer.add_statement(stmt)
+        for pack_path in pack_paths:
+            with pack_path.open("rb") as fh:
+                for stmt in read_pack_statements(fh):
+                    writer.add_statement(stmt)
 
     with timer.phase("search_view"):
         refresh_search_index(PUBLISHED_SQL_URI)
 
 
 def _swap_in_release_postgres(
-    engine: Engine, linker: Linker[Any], pack_path: Path, timer: PhaseTimer
+    engine: Engine, linker: Linker[Any], pack_paths: list[Path], timer: PhaseTimer
 ) -> None:
     """Build the release in new tables and swap them in, in one transaction.
 
@@ -524,7 +540,7 @@ def _swap_in_release_postgres(
     with engine.connect() as conn:
         conn.execute(text("SET LOCAL statement_timeout = 0"))
         with timer.phase("copy"):
-            copy_packs(conn, [pack_path], linker)
+            copy_packs(conn, pack_paths, linker)
 
         with timer.phase("insert"):
             conn.execute(CreateTable(table))
