@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import socket
 import subprocess
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -59,6 +61,8 @@ class DatasetRun:
     stats_json: str | None
     started_at: str
     finished_at: str | None
+    host: str | None = None
+    pid: int | None = None
 
 
 @dataclass
@@ -101,6 +105,8 @@ def create_dataset_run(
                 stats_json=None,
                 started_at=now,
                 finished_at=None,
+                host=socket.gethostname(),
+                pid=os.getpid(),
             )
         )
         assert result.inserted_primary_key is not None
@@ -129,6 +135,37 @@ def finish_dataset_run(
                 finished_at=utc_now_iso(),
             )
         )
+
+
+def process_is_alive(pid: int) -> bool:
+    """Whether a process with this ID runs on this machine. A reused ID reads as alive,
+    which errs on the side of leaving a run alone."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # someone else's process
+    return True
+
+
+def get_dead_runs() -> list[DatasetRun]:
+    """Runs still marked running that this machine started, whose process is gone:
+    killed (by the OOM killer, ``kill -9``, a container's stop timeout) before they
+    could record a status. Runs started elsewhere, or before muckrake recorded the
+    process, can't be checked and aren't returned."""
+    engine = init_database()
+    table = get_dataset_runs_table()
+    with engine.begin() as conn:
+        rows = conn.execute(
+            select(table)
+            .where(table.c.status == "running")
+            .where(table.c.host == socket.gethostname())
+            .where(table.c.pid.is_not(None))
+            .order_by(table.c.id)
+        ).mappings()
+        runs = [DatasetRun(**row) for row in rows]
+    return [run for run in runs if run.pid is not None and not process_is_alive(run.pid)]
 
 
 def record_dataset_run_artifact(
