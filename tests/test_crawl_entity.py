@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -162,3 +163,10 @@ def test_rejected_value_makes_the_run_partial(
     assert stats["units"]["warnings_by_reason"] == {REJECTED: 1}
     (warning,) = stats["completeness_warnings"]
     assert warning["prop"] == "birthDate" and warning["value"] == "31.02.2020"
+
+
+def test_run_time_is_naive_utc(dataset: Dataset) -> None:
+    # first_seen, last_seen and the observations store keep naive UTC times.
+    run_time = datetime.fromisoformat(dataset.run_time)
+    assert run_time.tzinfo is None
+    assert abs(run_time - datetime.now(UTC).replace(tzinfo=None)) < timedelta(minutes=1)

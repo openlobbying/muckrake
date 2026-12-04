@@ -2,7 +2,7 @@ import logging
 import os
 import shutil
 from collections.abc import Callable, Collection, Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -115,7 +115,8 @@ class Dataset:
             self.timestamps = timestamps
         else:
             self.timestamps = FirstSeen.from_items((timestamps or {}).items())
-        self.run_time = datetime.utcnow().isoformat()
+        # Naive UTC, as first_seen, last_seen and the observations store keep times.
+        self.run_time = datetime.now(UTC).replace(tzinfo=None).isoformat()
 
         # Standardize where resources are kept
         self.data_path = get_dataset_path(self.name)
