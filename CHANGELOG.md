@@ -26,6 +26,12 @@ version can change behaviour.
   `original_value`; a value mapped to nothing is dropped without a warning
   ([#117](https://github.com/openlobbying/muckrake/issues/117)).
 
+### Removed
+
+- `crawl` no longer quiets its loggers for a dataset named `meetings`, the last
+  project-specific code in muckrake
+  ([#53](https://github.com/openlobbying/muckrake/issues/53)).
+
 ### Fixed
 
 - A failed `fetch_resource` download no longer leaves a truncated file that later
