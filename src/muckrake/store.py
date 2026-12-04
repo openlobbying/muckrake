@@ -40,8 +40,14 @@ class CombinedDataset(Dataset):
         return self._leaf_names
 
 
-def get_level_store(dataset_names: Iterable[str], fresh: bool = False) -> LevelDBStore:
-    """Get a LevelDB store for processing."""
+def get_level_store(
+    dataset_names: Iterable[str], fresh: bool = False, linker: Linker[Any] | None = None
+) -> LevelDBStore:
+    """Get a LevelDB store for processing.
+
+    Entities are merged by the resolver's judgements, unless another ``linker`` is
+    given (an empty one keeps every entity apart).
+    """
     # Imported here so only the LevelDB commands (xref, dedupe, dedupe-edges,
     # export) need plyvel, from the `leveldb` extra; every other command (crawl,
     # load, release, ...) runs without it.
@@ -59,7 +65,7 @@ def get_level_store(dataset_names: Iterable[str], fresh: bool = False) -> LevelD
 
     LEVEL_PATH.parent.mkdir(parents=True, exist_ok=True)
     dataset = CombinedDataset("all", dataset_names)
-    return LevelDBStore(dataset, get_linker(), LEVEL_PATH)
+    return LevelDBStore(dataset, get_linker() if linker is None else linker, LEVEL_PATH)
 
 
 class MergedSQLView(SQLView[DS, SE]):

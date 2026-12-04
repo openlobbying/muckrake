@@ -1,9 +1,12 @@
 import logging
 from collections import defaultdict
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
+from followthemoney import model
 from nomenklatura.judgement import Judgement
+from nomenklatura.resolver import Linker
 
 from muckrake.dataset import find_datasets, load_config
 from muckrake.db import open_resolver
@@ -13,6 +16,9 @@ from muckrake.util import parse_date_token
 
 log = logging.getLogger(__name__)
 
+
+# The relationships deduplicated unless others are named (``--schema``).
+DEFAULT_SCHEMATA = ("Representation",)
 
 ROLE_NORMALIZATION = {
     "consultant lobbyist": "lobbyist",
@@ -58,10 +64,28 @@ def _edge_vertices(entity) -> tuple[str, str] | None:
     return source, target
 
 
-def _extract_edge_record(entity, resolver) -> EdgeRecord | None:
+def edge_schemata(names: Iterable[str]) -> list[str]:
+    """The schemata to deduplicate, checked: each must be a relationship (an edge
+    schema; FtM gives every one a ``startDate`` and ``endDate``). Which ones a
+    project's edges can be joined in is its decision: two adjacent memberships
+    are one, two donations between the same people are not."""
+    checked = []
+    for name in names:
+        schema = model.get(name)
+        if schema is None:
+            raise ValueError(f"Unknown schema: {name}")
+        if not schema.edge:
+            raise ValueError(f"{name} isn't a relationship (an edge schema)")
+        checked.append(schema.name)
+    return checked
+
+
+def _extract_edge_record(
+    entity, resolver, schemata: Iterable[str] = DEFAULT_SCHEMATA
+) -> EdgeRecord | None:
     if entity.id is None or not entity.schema.edge:
         return None
-    if not entity.schema.is_a("Representation"):
+    if not any(entity.schema.is_a(name) for name in schemata):
         return None
 
     vertices = _edge_vertices(entity)
@@ -71,7 +95,8 @@ def _extract_edge_record(entity, resolver) -> EdgeRecord | None:
     source = resolver.get_canonical(vertices[0])
     target = resolver.get_canonical(vertices[1])
 
-    roles = sorted(str(value) for value in entity.get("role") if value)
+    # Not every relationship has a role (a Family's is its relationship).
+    roles = sorted(str(value) for value in entity.get("role", quiet=True) if value)
     role = _normalize_role(roles[0] if roles else None)
 
     starts = sorted(str(value) for value in entity.get("startDate") if value)
@@ -98,9 +123,10 @@ def _extract_edge_record(entity, resolver) -> EdgeRecord | None:
 
 
 def _is_mergeable(a: EdgeRecord, b: EdgeRecord, max_gap_days: int) -> bool:
-    if a.start is not None and b.start is not None and a.start == b.start:
-        if (a.end is None) != (b.end is None):
-            return True
+    # An open-ended edge has no end to measure a gap from, so it merges only with
+    # edges from the same start, open-ended or not.
+    if a.start is not None and a.start == b.start and (a.end is None or b.end is None):
+        return True
 
     if a.start is None or a.end is None or b.start is None or b.end is None:
         return False
@@ -124,19 +150,25 @@ def _build_clusters(records: list[EdgeRecord], max_gap_days: int) -> list[list[E
             )
         )
 
+        # A record is compared with the chain's last edge, but with the latest end
+        # of the whole chain so far: an edge inside a longer one must not cut the
+        # chain short. Once an open-ended edge joins, the chain's end is unknown
+        # (None), and only edges from that edge's start can follow.
         chain: list[EdgeRecord] = []
+        chain_end: date | None = None
         for record in group:
-            if not chain:
-                chain = [record]
-                continue
-
-            previous = chain[-1]
-            if _is_mergeable(previous, record, max_gap_days=max_gap_days):
+            previous = replace(chain[-1], end=chain_end) if chain else None
+            if previous is not None and _is_mergeable(previous, record, max_gap_days):
                 chain.append(record)
+                if chain_end is not None and record.end is not None:
+                    chain_end = max(chain_end, record.end)
+                else:
+                    chain_end = None
             else:
                 if len(chain) > 1:
                     clusters.append(chain)
                 chain = [record]
+                chain_end = record.end
 
         if len(chain) > 1:
             clusters.append(chain)
@@ -148,28 +180,42 @@ def run_dedupe_edges(
     dataset_name: str | None = None,
     max_gap_days: int = 1,
     dry_run: bool = False,
+    schemata: Iterable[str] = DEFAULT_SCHEMATA,
 ) -> None:
-    """Deduplicate relationship edges in resolver (zavod-style)."""
+    """Merge relationship edges of ``schemata`` that are one relationship: the same
+    ends and role, over periods that touch or overlap (zavod-style)."""
     if max_gap_days < 0:
         raise ValueError("--max-gap-days must be >= 0")
+    schemata = edge_schemata(schemata)
 
     configs = find_datasets(dataset_name)
     if not configs:
         raise ValueError(f"No datasets found matching '{dataset_name}'")
 
     dataset_names = [load_config(config).name for config in configs]
-    store = get_level_store(dataset_names, fresh=True)
+    # Read every edge as crawled, not merged by earlier judgements: a merged edge
+    # carries all its parts' dates, and its first end date would cut its period
+    # short. The chains are rebuilt from the same edges on every run, and pairs
+    # already in one cluster are skipped below.
+    store = get_level_store(dataset_names, fresh=True, linker=Linker({}))
     load_statements(store, dataset_names)
     view = store.view(store.dataset)
 
     with open_resolver() as resolver:
         records: list[EdgeRecord] = []
         for entity in view.entities():
-            record = _extract_edge_record(entity, resolver)
+            record = _extract_edge_record(entity, resolver, schemata)
             if record is not None:
                 records.append(record)
 
         clusters = _build_clusters(records, max_gap_days=max_gap_days)
+        # Leave out the clusters earlier runs have merged already, so the counts
+        # below are of new merges.
+        clusters = [
+            cluster
+            for cluster in clusters
+            if len({resolver.get_canonical(record.entity_id) for record in cluster}) > 1
+        ]
         if dry_run:
             merged_entities = sum(len(cluster) for cluster in clusters)
             log.info(

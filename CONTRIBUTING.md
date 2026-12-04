@@ -119,5 +119,4 @@ crawlers, schemas and apps live in the consuming repository.
 `scripts/litmus.sh` checks for consumer project names in CI; its whitelist
 explains the few allowed mentions (such as the GitHub organisation name in the
 User-Agent). It only matches names, so it doesn't catch other project-specific
-code: `crawl` still special-cases a dataset named `meetings`
-([crawl special-cases a dataset named "meetings"](https://github.com/openlobbying/muckrake/issues/53)).
+code, such as a check for a particular dataset's name: keep those out by review.

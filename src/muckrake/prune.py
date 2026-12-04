@@ -1,7 +1,7 @@
 """Delete the artifacts of dataset runs and releases that nothing needs any more.
 
-Every crawl keeps a statements pack and every release another, so the artifact
-directory grows with each run. ``plan_prune`` decides what to keep; everything
+Every crawl keeps a statements pack (and a release with NER splits another), so
+the artifact directory grows with each run. ``plan_prune`` decides what to keep; everything
 else's artifacts can go. Kept, whatever their age:
 
 - releases: the published one, any still building, and the ``keep_releases``
@@ -10,7 +10,8 @@ else's artifacts can go. Kept, whatever their age:
   of each dataset, which ``release-build`` takes; the run whose pack the next
   crawl reads ``first_seen`` dates from (the latest usable run with a pack, which
   differs after a streamed crawl); the latest crawl, which ``--retry-failed``
-  carries units over from; runs still marked ``running``; and the
+  carries units over from; runs still marked ``running`` (``close_dead_runs`` in
+  crawl.py marks those whose process is gone failed first); and the
   ``keep_runs`` latest runs of each dataset.
 
 Only artifacts recorded in ``dataset_run_artifacts`` and ``release_artifacts``
@@ -68,7 +69,8 @@ class PrunePlan:
     kept_runs: dict[int, list[str]] = field(default_factory=dict)
     kept_releases: dict[int, list[str]] = field(default_factory=dict)
     # Runs marked running and releases marked building: live, or killed before they
-    # could record a status. Kept either way, since muckrake can't tell which.
+    # could record a status where muckrake can't check (another machine, an older
+    # run, a release). Kept either way.
     unfinished: list[str] = field(default_factory=list)
 
     @property
