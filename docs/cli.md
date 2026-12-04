@@ -159,14 +159,26 @@ Usage: muckrake xref [OPTIONS] [DATASET_NAME]...
   when every dataset loaded has a statements pack.
 
 Options:
-  -l, --limit INTEGER       Candidate limit
-  -t, --threshold FLOAT     Auto-merge threshold
-  -a, --algorithm TEXT      Algorithm
-  -s, --schema TEXT         Filter by schema
-  -f, --focus-dataset TEXT  Focus on a dataset
-  --memory INTEGER RANGE    Memory limit of the DuckDB blocking index, in MB [default:
-                            NOMENKLATURA_DUCKDB_MEMORY]  [x>=1]
-  --help                    Show this message and exit.
+  -l, --limit INTEGER             Candidate limit
+  -t, --threshold FLOAT           Auto-merge threshold
+  -a, --algorithm TEXT            Algorithm
+  -s, --schema TEXT               Filter by schema
+  -f, --focus-dataset TEXT        Focus on a dataset
+  --memory INTEGER RANGE          Memory limit of the DuckDB blocking index, in MB
+                                  [default: NOMENKLATURA_DUCKDB_MEMORY]  [x>=1]
+  --unique-identifier PROP[=PATTERN]
+                                  A property whose values identify one entity
+                                  (registrationNumber, say), optionally only the values
+                                  matching PATTERN (one register's numbers). Pairs with
+                                  values on both sides and none in common aren't
+                                  suggested. Repeat for several.
+  --merge-identical               Merge pairs that share a --unique-identifier value, as
+                                  muckrake/xref-logic, instead of suggesting them for
+                                  review.
+  --discount-internal FLOAT RANGE
+                                  Factor applied to the score of pairs whose entities
+                                  share a dataset.  [default: 0.7; 0<=x<=1]
+  --help                          Show this message and exit.
 ```
 
 ## `muckrake xref-prune`

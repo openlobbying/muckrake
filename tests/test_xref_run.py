@@ -141,3 +141,71 @@ def test_xref_caps_the_blocking_index_memory(
     # nomenklatura then falls back to NOMENKLATURA_DUCKDB_MEMORY, unset here.
     assert calls[-1]["blocker_options"] is None
     assert "No memory limit for the blocking index" in caplog.text
+
+
+def _company(id: str, name: str, number: str) -> dict[str, Any]:
+    return {
+        "schema": "Company",
+        "id": id,
+        "properties": {"name": [name], "registrationNumber": [number]},
+    }
+
+
+def _pairs() -> dict[frozenset[str], tuple[Judgement, str | None]]:
+    with open_resolver() as resolver:
+        return {
+            frozenset((e.source.id, e.target.id)): (e.judgement, e.user)
+            for e in resolver.all_edges(include_suggestions=True)
+            if not e.source.canonical and not e.target.canonical
+        }
+
+
+def test_different_unique_identifiers_are_never_suggested(make_dataset: Callable[..., Any]) -> None:
+    # #106: two companies with different numbers in one register aren't the same.
+    _clear_resolver()
+    make_dataset([_company("a1", "Acme Widgets Ltd", "1003600158022")])
+    make_dataset([_company("b1", "Acme Widgets Ltd", "1003600025014")])
+
+    run_xref()
+    assert frozenset(("a1", "b1")) in _pairs()
+    _clear_resolver()
+
+    run_xref(unique_identifiers=["registrationNumber"])
+    assert frozenset(("a1", "b1")) not in _pairs()
+    _clear_resolver()
+
+
+def test_identical_unique_identifiers_merge_when_asked(make_dataset: Callable[..., Any]) -> None:
+    _clear_resolver()
+    make_dataset([_company("a1", "Acme Widgets Ltd", "1003600158022")])
+    make_dataset([_company("b1", "ACME Widgets Limited", "1003600158022")])
+
+    run_xref(unique_identifiers=["registrationNumber"])
+    with open_resolver() as resolver:
+        assert resolver.get_judgement("a1", "b1") == Judgement.NO_JUDGEMENT
+    _clear_resolver()
+
+    run_xref(unique_identifiers=["registrationNumber"], merge_identical=True)
+    with open_resolver() as resolver:
+        assert resolver.get_judgement("a1", "b1") == Judgement.POSITIVE
+        users = {e.user for e in resolver.all_edges() if e.judgement == Judgement.POSITIVE}
+        assert users == {"muckrake/xref-logic"}
+    _clear_resolver()
+
+
+def test_a_pattern_limits_the_identifier_to_one_register(make_dataset: Callable[..., Any]) -> None:
+    # One company also lists a foreign number: only IDNOs are compared.
+    _clear_resolver()
+    make_dataset([_company("a1", "Acme Widgets Ltd", "1003600158022")])
+    make_dataset([_company("b1", "Acme Widgets Ltd", "RO12345678")])
+
+    run_xref(unique_identifiers=[r"registrationNumber=^1\d{12}$"])
+    assert frozenset(("a1", "b1")) in _pairs()
+    _clear_resolver()
+
+
+def test_merge_identical_needs_an_identifier_and_properties_are_checked() -> None:
+    with pytest.raises(ValueError, match="needs --unique-identifier"):
+        run_xref(merge_identical=True)
+    with pytest.raises(ValueError, match="Unknown property"):
+        run_xref(unique_identifiers=["registrationNumbr"])

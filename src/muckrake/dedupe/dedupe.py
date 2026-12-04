@@ -1,6 +1,11 @@
+from __future__ import annotations
+
 import logging
+import re
 import shutil
 from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any
 
 from followthemoney import model
 from nomenklatura import settings as nk_settings
@@ -73,6 +78,64 @@ def prune_stale_suggestions(resolver: Resolver, entity_ids: set[str] | None) -> 
     return len(stale)
 
 
+# Who records the judgements ``IdentifierLogic`` makes.
+LOGIC_USER = "muckrake/xref-logic"
+
+
+@dataclass(frozen=True)
+class UniqueIdentifier:
+    """A property whose values identify one entity: a register number, say.
+
+    ``pattern``, if given, limits it to the values of one register (``^1\\d{12}$``
+    for Moldovan IDNOs), so a number from another register held in the same
+    property doesn't look like a conflict.
+    """
+
+    prop: str
+    pattern: re.Pattern[str] | None = None
+
+    @classmethod
+    def parse(cls, spec: str) -> UniqueIdentifier:
+        """``prop`` or ``prop=pattern``."""
+        prop, _, pattern = spec.partition("=")
+        if not any(prop in schema.properties for schema in model.schemata.values()):
+            raise ValueError(f"Unknown property: {prop}")
+        return cls(prop, re.compile(pattern) if pattern else None)
+
+    def values(self, entity: Any) -> set[str]:
+        values = set(entity.get(self.prop, quiet=True))
+        if self.pattern is not None:
+            values = {value for value in values if self.pattern.search(value)}
+        return values
+
+
+@dataclass(frozen=True)
+class IdentifierLogic:
+    """Decide a pair on unique identifiers before it becomes a suggestion, as zavod's
+    ``logic_decide`` does (nomenklatura's ``xref`` ``heuristic``).
+
+    Two entities with values of an identifier on both sides and none in common
+    can't be the same entity: the pair is skipped. With ``merge``, two sharing a
+    value are judged one, by ``muckrake/xref-logic``; without, they are scored
+    and suggested like any other pair, for a person to review.
+    """
+
+    identifiers: tuple[UniqueIdentifier, ...]
+    merge: bool = False
+
+    def __call__(self, resolver: Resolver, left: Any, right: Any, score: float) -> float | None:
+        for identifier in self.identifiers:
+            left_values, right_values = identifier.values(left), identifier.values(right)
+            if not left_values or not right_values:
+                continue
+            if left_values.isdisjoint(right_values):
+                return None
+            if self.merge:
+                resolver.decide(left.id, right.id, Judgement.POSITIVE, user=LOGIC_USER)
+                return None
+        return score
+
+
 def _xref_dataset_names(names: Iterable[str] | None) -> list[str]:
     """The datasets xref loads: those named, or every configured dataset."""
     configured = [load_config(config).name for config in find_datasets()]
@@ -93,6 +156,9 @@ def run_xref(
     schema: str | None = None,
     focus_dataset: str | None = None,
     memory: int | None = None,
+    unique_identifiers: Iterable[str] = (),
+    merge_identical: bool = False,
+    discount_internal: float = 0.7,
 ) -> None:
     """Generate deduplication candidates.
 
@@ -104,7 +170,15 @@ def run_xref(
     ``memory`` caps the DuckDB blocking index, in MB; without it,
     ``NOMENKLATURA_DUCKDB_MEMORY`` does, and without that DuckDB takes about 80%
     of RAM before it spills to disk.
+
+    ``unique_identifiers`` (``prop`` or ``prop=pattern``) decide pairs before they
+    are scored (see ``IdentifierLogic``); ``merge_identical`` merges pairs that
+    share one. ``discount_internal`` scales the score of pairs within one dataset.
     """
+    identifiers = tuple(UniqueIdentifier.parse(spec) for spec in unique_identifiers)
+    if merge_identical and not identifiers:
+        raise ValueError("--merge-identical needs --unique-identifier")
+    heuristic = IdentifierLogic(identifiers, merge=merge_identical) if identifiers else None
     dataset_names = _xref_dataset_names(dataset_names)
 
     algorithm_type = get_algorithm(algorithm)
@@ -149,6 +223,8 @@ def run_xref(
                 algorithm=algorithm_type,
                 focus_datasets={focus_dataset} if focus_dataset else None,
                 blocker_options={"memory": memory} if memory else None,
+                heuristic=heuristic,
+                discount_internal=discount_internal,
                 user=XREF_USER,
             )
     finally:

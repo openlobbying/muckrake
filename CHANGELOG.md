@@ -8,6 +8,11 @@ version can change behaviour.
 
 ### Added
 
+- `xref --unique-identifier PROP[=PATTERN]` decides pairs on identifiers before
+  scoring them: two entities with different values (and none in common) aren't
+  suggested, and with `--merge-identical` two sharing a value are merged by
+  `muckrake/xref-logic`. `--discount-internal` exposes the factor applied to pairs
+  within one dataset ([#106](https://github.com/openlobbying/muckrake/issues/106)).
 - `xref --memory <MB>` caps the DuckDB blocking index, which otherwise takes about
   80% of RAM before spilling to disk. Without it, `NOMENKLATURA_DUCKDB_MEMORY`
   applies; `xref` logs the limit, and warns when there is none.

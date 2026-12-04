@@ -353,7 +353,41 @@ def export(output, dataset):
     type=click.IntRange(min=1),
     help="Memory limit of the DuckDB blocking index, in MB [default: NOMENKLATURA_DUCKDB_MEMORY]",
 )
-def xref(dataset_name, limit, threshold, algorithm, schema, focus_dataset, memory):
+@click.option(
+    "--unique-identifier",
+    "unique_identifiers",
+    multiple=True,
+    metavar="PROP[=PATTERN]",
+    help="A property whose values identify one entity (registrationNumber, say), "
+    "optionally only the values matching PATTERN (one register's numbers). Pairs with "
+    "values on both sides and none in common aren't suggested. Repeat for several.",
+)
+@click.option(
+    "--merge-identical",
+    is_flag=True,
+    default=False,
+    help="Merge pairs that share a --unique-identifier value, as muckrake/xref-logic, "
+    "instead of suggesting them for review.",
+)
+@click.option(
+    "--discount-internal",
+    type=click.FloatRange(0, 1),
+    default=0.7,
+    show_default=True,
+    help="Factor applied to the score of pairs whose entities share a dataset.",
+)
+def xref(
+    dataset_name,
+    limit,
+    threshold,
+    algorithm,
+    schema,
+    focus_dataset,
+    memory,
+    unique_identifiers,
+    merge_identical,
+    discount_internal,
+):
     """Generate deduplication candidates.
 
     Loads the named datasets, or every dataset when none is named, and removes
@@ -369,6 +403,9 @@ def xref(dataset_name, limit, threshold, algorithm, schema, focus_dataset, memor
             schema=schema,
             focus_dataset=focus_dataset,
             memory=memory,
+            unique_identifiers=unique_identifiers,
+            merge_identical=merge_identical,
+            discount_internal=discount_internal,
         )
     except Exception as e:
         log.exception(e)
