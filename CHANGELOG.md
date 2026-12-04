@@ -8,6 +8,9 @@ version can change behaviour.
 
 ### Added
 
+- Statements that an approved NER split creates or rewrites carry how it was
+  decided as their `origin`: `ner:automatic`, `ner:model` or `ner:human`
+  ([#77](https://github.com/openlobbying/muckrake/issues/77)).
 - `min_unit_success` in a dataset's config sets the share of a `partial` run's
   units that must succeed for `release-build` to take it; below it the build
   fails, unless `--allow-incomplete <dataset>`. `--exclude <dataset>` leaves a
