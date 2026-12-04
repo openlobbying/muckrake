@@ -1322,7 +1322,6 @@ dependencies = [
     { name = "openpyxl" },
     { name = "org-id" },
     { name = "pandas" },
-    { name = "plyvel" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic-ai-slim", extra = ["anthropic", "google", "openrouter"] },
     { name = "pyyaml" },
@@ -1330,9 +1329,15 @@ dependencies = [
     { name = "xlrd" },
 ]
 
+[package.optional-dependencies]
+leveldb = [
+    { name = "plyvel" },
+]
+
 [package.dev-dependencies]
 dev = [
     { name = "mypy" },
+    { name = "plyvel" },
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "ruff" },
@@ -1354,17 +1359,19 @@ requires-dist = [
     { name = "openpyxl", specifier = ">=3.1.5" },
     { name = "org-id", specifier = ">=0.1.1" },
     { name = "pandas", specifier = ">=2.3.3" },
-    { name = "plyvel", specifier = ">=1.5.1" },
+    { name = "plyvel", marker = "extra == 'leveldb'", specifier = ">=1.5.1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2.12" },
     { name = "pydantic-ai-slim", extras = ["anthropic", "google", "openrouter"], specifier = ">=1.0.0,<2" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "requests", specifier = ">=2.32.5" },
     { name = "xlrd", specifier = ">=2.0.2" },
 ]
+provides-extras = ["leveldb"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "mypy", specifier = ">=1.19" },
+    { name = "plyvel", specifier = ">=1.5.1" },
     { name = "pre-commit", specifier = ">=4.0" },
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "ruff", specifier = ">=0.15" },

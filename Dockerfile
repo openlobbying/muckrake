@@ -22,14 +22,14 @@ WORKDIR /app
 
 # Dependency layer: cached until pyproject.toml/uv.lock change.
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-install-project --no-dev
+RUN uv sync --frozen --no-install-project --no-dev --extra leveldb
 
 # Project layer: muckrake itself, non-editable so the venv is self-contained
 # (the runtime stage carries no /app source; consumers run from their own
 # working directory).
 COPY README.md ./
 COPY src ./src
-RUN uv sync --frozen --no-dev --no-editable
+RUN uv sync --frozen --no-dev --no-editable --extra leveldb
 
 # ---- Runtime ----
 FROM python:3.13-slim-bookworm

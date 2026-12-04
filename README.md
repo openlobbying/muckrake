@@ -64,17 +64,18 @@ dependencies compile against:
     the default search path, so export
     `PKG_CONFIG_PATH="$(brew --prefix icu4c)/lib/pkgconfig"` before `uv sync`.
   - Debian/Ubuntu: `sudo apt-get install libicu-dev pkg-config`.
-- **LevelDB**, for plyvel. Required to install: plyvel is a dependency with no
-  binary wheels, so `uv sync` compiles it against the LevelDB headers.
+- **LevelDB**, for plyvel, only for the `xref`, `dedupe`, `dedupe-edges` and
+  `export` commands. plyvel is in the `leveldb` extra (`uv add 'muckrake[leveldb]'`)
+  and in this repo's dev dependencies; it has no binary wheels, so installing it
+  compiles it against the LevelDB headers. Without it, those four commands say
+  which extra to install, and every other command works.
   - macOS: `brew install leveldb`.
   - Debian/Ubuntu: `sudo apt-get install libleveldb-dev`.
 
-  At runtime only the `xref`, `dedupe`, `dedupe-edges` and `export` commands load
-  plyvel. On macOS, plyvel builds against Homebrew's LevelDB but fails on import
+  On macOS, plyvel builds against Homebrew's LevelDB but fails on import
   (`symbol not found ... leveldb10ComparatorE`), so run those four commands in the
-  container (see [Using Postgres](#using-postgres)); every other command runs
-  natively. Making plyvel an optional dependency is tracked in
-  [Make plyvel (LevelDB) an optional extra](https://github.com/openlobbying/muckrake/issues/54).
+  container (see [Using Postgres](#using-postgres)), which installs the extra;
+  every other command runs natively.
 
 Then, in a clone of this repo, `uv sync`. To use muckrake from another project,
 add it as a dependency (`uv add muckrake`) and run `uv run muckrake` from that
