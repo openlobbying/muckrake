@@ -24,6 +24,7 @@ import muckrake.release as release_module
 from muckrake import settings
 from muckrake.dataset import Dataset, get_dataset_path
 from muckrake.db import open_resolver
+from muckrake.packcopy import PACK_LOAD_COLUMNS
 from muckrake.release import run_release_build, run_release_publish
 from muckrake.search import postgres_search_ready as search_postgres_ready
 from muckrake.search import search_entities
@@ -367,7 +368,7 @@ def test_published_rows_match_reading_the_pack_in_python(make_dataset, published
     with pack_path.open("w", newline="") as fh:
         PackStatementWriter(io.StringIO()).close()  # the header, as the writer makes it
         writer = csv.writer(fh, dialect=csv.unix_dialect, quoting=csv.QUOTE_MINIMAL)
-        writer.writerow(release_module.PACK_LOAD_COLUMNS)
+        writer.writerow(PACK_LOAD_COLUMNS)
         writer.writerows(rows)
     with open_resolver() as resolver:
         resolver.decide("a1", "a2", Judgement.POSITIVE, user="test")
@@ -393,3 +394,51 @@ def test_published_rows_match_reading_the_pack_in_python(make_dataset, published
             row[key] = row[key].replace(tzinfo=None) if row[key] else None
     assert published == expected
     assert "s6" not in published
+
+
+def test_a_copy_load_gives_the_rows_the_upsert_gave(make_dataset, published_postgres, monkeypatch):
+    # muckrake#94: on Postgres, load COPYs the packs, in place for a small part of
+    # the table and into a rebuilt table for most of it. Either way its rows are
+    # the row-by-row writer's, and other datasets' rows and the indexes stay.
+    import muckrake.load as load_module
+    from muckrake.store import get_sql_store as real_get_sql_store
+
+    monkeypatch.setattr(
+        load_module,
+        "get_sql_store",
+        lambda names: real_get_sql_store(names, uri=published_postgres),
+    )
+    people = [
+        {"schema": "Person", "properties": {"name": [f"Person {n}"]}, "id": f"p{n}"}
+        for n in range(6)
+    ]
+    other, _ = make_dataset(people)
+    name, _ = make_dataset(
+        [{"schema": "Company", "properties": {"name": ["ACME Ltd"], "country": ["md"]}}]
+    )
+    columns = (
+        "id, entity_id, canonical_id, prop, prop_type, schema, value, original_value, "
+        "dataset, origin, lang, external, first_seen, last_seen"
+    )
+
+    def rows(dataset: str) -> list:
+        return _query(f"SELECT {columns} FROM statement WHERE dataset = '{dataset}' ORDER BY id")
+
+    def indexes() -> list:
+        return _query(
+            "SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'statement' "
+            "ORDER BY indexname"
+        )
+
+    load_module.run_load(other)  # into an empty table: rebuilt
+    others, before = rows(other), indexes()
+    load_module.run_load(name)  # a small part of the table: in place
+    copied = rows(name)
+    load_module.run_load(other)  # most of the table: rebuilt
+    assert rows(other) == others and rows(name) == copied
+    assert indexes() == before
+
+    store = real_get_sql_store([name], uri=published_postgres)
+    with store.writer() as writer:
+        load_module.load_dataset_statements(name, writer)
+    assert copied and copied == rows(name)

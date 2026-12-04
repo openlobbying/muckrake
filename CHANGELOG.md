@@ -28,6 +28,15 @@ version can change behaviour.
 
 ### Changed
 
+- `load` on Postgres sends the packs to `COPY` and derives the rows in SQL, as
+  `release-publish` does (the shared code is now `muckrake.packcopy`), instead of
+  upserting them in batches from Python. When the datasets loaded are most of the
+  table, it builds the table aside and swaps it in, indexing it once: reloading a
+  12.4M-statement dataset took 185 s instead of 40 minutes
+  ([#94](https://github.com/openlobbying/muckrake/issues/94)).
+
+### Changed
+
 - `release-publish` on Postgres streams the release pack's bytes into `COPY` and
   derives the published columns in SQL, instead of parsing every statement in
   Python. On 12.4M statements, the publish took 143 s instead of 211 s, and its
