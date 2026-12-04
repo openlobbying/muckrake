@@ -142,8 +142,16 @@ and properties.
 
 Fetch sources with `dataset.fetch_text`, `fetch_json` or `fetch_html` (cached in
 the working database's `cache` table for `cache_days=N`) or `dataset.fetch_resource`
-(downloaded to `data/datasets/<name>/resources/`). Requests share a session that
-retries with backoff; set `MUCKRAKE_HTTP_MIN_INTERVAL` to rate-limit each host.
+(downloaded to `data/datasets/<name>/resources/`, and downloaded again once older
+than `cache_days=N`; without it the file is kept for ever, which suits a file whose
+name changes with its content). Requests share a session that retries with
+backoff; set `MUCKRAKE_HTTP_MIN_INTERVAL` to rate-limit each host. To re-run crawls
+from an old cache while developing, set `MUCKRAKE_CACHE_MAX_AGE_DAYS`: it lengthens
+every window to at least that many days, and never shortens one.
+
+Give each entity the same ID on every run, from the source's own identifiers;
+when an ID has to change, `dataset.rekey(old_id, new_id)` joins the two. See
+[Stable entity IDs](docs/entity-ids.md).
 
 A crawler should crash on data it can't interpret rather than emit a guess.
 [Strict crawling](docs/strict-crawling.md) describes how, and the helpers for it:
@@ -361,11 +369,10 @@ e.g. `Ownership:asset`) and target schema, with up to five `source -> target`
 examples each.
 
 The checks run in DuckDB over the release pack, in the build's temporary directory
-(set `TMPDIR` where `/tmp` is a small RAM disk), and spill to disk past DuckDB's
-memory limit. Without `NOMENKLATURA_DUCKDB_MEMORY` (MB) and
+under the artifact store (`<MUCKRAKE_ARTIFACT_PATH>/tmp/`), and spill to disk past
+DuckDB's memory limit. Without `NOMENKLATURA_DUCKDB_MEMORY` (MB) and
 `NOMENKLATURA_DUCKDB_THREADS`, DuckDB may use about 80% of RAM and a thread per
-core; export them in the shell, as `.env` is read too late for them
-([#119](https://github.com/openlobbying/muckrake/issues/119)).
+core; set them in the shell or in `.env`.
 
 `load` is atomic: every dataset in it is cleared and reloaded in a single
 transaction, so a load that fails partway leaves the previously loaded statements

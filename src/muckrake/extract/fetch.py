@@ -79,6 +79,20 @@ def _throttle(url: str) -> None:
         time.sleep(wait)
 
 
+def cache_window(cache_days: int | None) -> int | None:
+    """A fetcher's cache window in days, lengthened to MUCKRAKE_CACHE_MAX_AGE_DAYS
+    when that is longer: to re-run crawls from an old cache while developing.
+
+    The setting only ever lengthens a window, so a mis-set value can't send a crawl
+    back to its sources more often than its crawler asks, and it never turns
+    caching on where a crawler has none (``None``).
+    """
+    override = os.getenv("MUCKRAKE_CACHE_MAX_AGE_DAYS")
+    if cache_days is None or not override:
+        return cache_days
+    return max(cache_days, int(override))
+
+
 def request_hash(
     url: str,
     auth: Any | None = None,
@@ -101,32 +115,50 @@ def fetch_file(
     data: Any | None = None,
     verify: bool = True,
     timeout: float = 120,
+    cache_days: int | None = None,
 ) -> Path:
-    """Fetch a file via HTTP to the data path, with local caching."""
+    """Fetch a file via HTTP to ``data_path / name``, reusing the file already there.
+
+    With ``cache_days``, a file older than that (by its modification time) is
+    downloaded again. Without, it is kept for ever: right when ``name`` changes
+    with the content (a dated or versioned file), wrong for a URL whose content
+    changes, which would be re-crawled from its first download for good.
+    """
     out_path = data_path.joinpath(name)
+    max_age = cache_window(cache_days)
     if out_path.exists():
-        # log.info("Using cached file: %s", out_path)
-        return out_path
+        age_days = (time.time() - out_path.stat().st_mtime) / 86400
+        if max_age is None or age_days < max_age:
+            return out_path
+        log.info("Cached file is %.0f days old, fetching it again: %s", age_days, out_path)
 
     log.info("Fetching file from %s", url)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     requester = (session or get_session()).request
     _throttle(url)
 
-    with requester(
-        method=method,
-        url=url,
-        auth=auth,
-        headers=headers,
-        stream=True,
-        data=data,
-        timeout=timeout,
-        verify=verify,
-    ) as res:
-        res.raise_for_status()
-        with open(out_path, "wb") as fh:
-            for chunk in res.iter_content(chunk_size=8192 * 10):
-                fh.write(chunk)
+    # Written beside the file and moved into place, so a failed download never
+    # leaves a truncated file that later runs would take for the whole one.
+    part_path = out_path.with_name(f"{out_path.name}.part")
+    try:
+        with requester(
+            method=method,
+            url=url,
+            auth=auth,
+            headers=headers,
+            stream=True,
+            data=data,
+            timeout=timeout,
+            verify=verify,
+        ) as res:
+            res.raise_for_status()
+            with open(part_path, "wb") as fh:
+                for chunk in res.iter_content(chunk_size=8192 * 10):
+                    fh.write(chunk)
+        part_path.replace(out_path)
+    except BaseException:
+        part_path.unlink(missing_ok=True)
+        raise
 
     return out_path
 
@@ -149,6 +181,7 @@ def fetch_text(
     url = build_url(url, params)
     fingerprint = request_hash(url, auth=auth, method=method, data=data)
 
+    cache_days = cache_window(cache_days)
     if cache is not None and cache_days is not None:
         text = cache.get(fingerprint, max_age=cache_days)
         if text is not None:
