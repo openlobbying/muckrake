@@ -8,6 +8,10 @@ version can change behaviour.
 
 ### Fixed
 
+- `.env` is loaded when `muckrake` is imported, before followthemoney and
+  nomenklatura read their settings, so `NOMENKLATURA_*` variables (such as
+  `NOMENKLATURA_DUCKDB_MEMORY`) and `MUCKRAKE_FTM_SCHEMA_PATHS` set there now take
+  effect ([#119](https://github.com/openlobbying/muckrake/issues/119)).
 - `Dataset.run_time` no longer uses the deprecated `datetime.utcnow()`, which
   warned once per dataset made. The value is the same naive UTC time
   ([#144](https://github.com/openlobbying/muckrake/issues/144)).
