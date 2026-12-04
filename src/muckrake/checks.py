@@ -265,14 +265,14 @@ def run_checks(pack_path: Path, work_dir: Path, linker: Linker[Any]) -> ReleaseC
     """
     conn = duck.connect(work_dir / "checks.duckdb", temp_directory=work_dir / "checks.tmp")
     try:
-        _load_statements(conn, pack_path)
+        load_pack(conn, pack_path)
         _load_canonical_ids(conn, linker)
-        return ReleaseChecks(stats=_dataset_stats(conn), references=_references(conn))
+        return ReleaseChecks(stats=dataset_stats(conn), references=_references(conn))
     finally:
         conn.close()
 
 
-def _load_statements(conn: Any, pack_path: Path) -> None:
+def load_pack(conn: Any, pack_path: Path) -> None:
     # Which (schema, property) pairs hold entity references and countries. The
     # pack names a property by the statement's schema (`Company:country`), not the
     # schema that defines it (`Thing:country`), so list them under every schema.
@@ -361,7 +361,7 @@ def _create_schemata_table(conn: Any, table: str, keys: tuple[str, ...], source:
     )
 
 
-def _dataset_stats(conn: Any) -> dict[str, DatasetStats]:
+def dataset_stats(conn: Any) -> dict[str, DatasetStats]:
     # An entity's schemata, as one key: statements of one entity may name a
     # parent schema (LegalEntity) as well as the entity's own (Company).
     _create_schemata_table(

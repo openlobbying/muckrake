@@ -272,6 +272,7 @@ def test_crawl_records_phase_timings(unit_dataset):
     assert set(timings) == {
         "load_timestamps",
         "crawler",
+        "statistics",
         "record_artifacts",
         "copy_output",
         "total",

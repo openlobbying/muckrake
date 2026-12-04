@@ -6,6 +6,15 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- Each usable crawl records statistics about its output (entities by schema and
+  by country, entities with each property) in its stats and manifest, and an
+  entity delta against the previous usable run (`ADD`/`MOD`/`DEL` per entity)
+  as a `delta.jsonl` artifact, with its counts in the stats. Both are computed in
+  DuckDB, in a new `statistics` phase
+  ([#110](https://github.com/openlobbying/muckrake/issues/110)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster
