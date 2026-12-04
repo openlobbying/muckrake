@@ -15,10 +15,7 @@ from muckrake.store import get_sql_store
 def _seed_candidate(dataset_name: str, first: str, second: str, *, approve: bool) -> str:
     """Insert an NER candidate splitting "<first> and <second>" into two people.
 
-    Returns the composite source text. Note the candidate lookup at load time is
-    keyed only on (property_name, fingerprint) with no dataset filter, so each
-    test must use distinct names to stay isolated (see the module docstring
-    finding below).
+    Returns the composite source text.
     """
     source_text = f"{first} and {second}"
     conn = get_connection()
@@ -69,10 +66,6 @@ def test_approved_candidate_is_applied_at_load(make_dataset):
 
 
 def test_pending_candidate_is_not_applied_at_load(make_dataset):
-    # Distinct names from the approved test on purpose: load_approved_candidates
-    # matches on (property_name, fingerprint) across ALL datasets, so reusing the
-    # same composite text would let the other test's approved candidate leak in.
-    # That cross-dataset coupling is itself a finding for docs#38.
     first, second = "Carol Vane", "Dave Frost"
     composite = f"{first} and {second}"
     name, _ = make_dataset([{"schema": "Person", "properties": {"name": [composite]}}])
@@ -82,6 +75,21 @@ def test_pending_candidate_is_not_applied_at_load(make_dataset):
 
     # Only approved candidates are applied; the original composite name survives.
     assert _names(name) == {composite}
+
+
+def test_approved_candidate_applies_only_to_its_dataset(make_dataset):
+    first, second = "Erin Lark", "Finn Moss"
+    composite = f"{first} and {second}"
+    approved, _ = make_dataset([{"schema": "Person", "properties": {"name": [composite]}}])
+    other, _ = make_dataset([{"schema": "Person", "properties": {"name": [composite]}}])
+    _seed_candidate(approved, first, second, approve=True)
+
+    run_load(approved)
+    run_load(other)
+
+    # The same text in another dataset may name other people: it needs its own review.
+    assert _names(approved) == {first, second}
+    assert _names(other) == {composite}
 
 
 def _seed_split(dataset_name: str, source_text: str, extraction: list[dict]) -> None:

@@ -70,6 +70,9 @@ version can change behaviour.
 
 ### Fixed
 
+- An approved NER split applies only to the dataset it was approved for. It used
+  to rewrite the same text in every dataset's statements at `load`, `xref` and
+  `release-build` ([#26](https://github.com/openlobbying/muckrake/issues/26)).
 - A crawl killed outright (the OOM killer, `kill -9`) no longer stays `running`
   for good. Runs record their host and process ID (new `host` and `pid` columns
   on `dataset_runs`, added on start-up), and `crawl` and `artifact-prune` mark a
