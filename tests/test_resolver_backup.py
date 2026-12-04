@@ -7,7 +7,7 @@ from pathlib import Path
 
 from nomenklatura.db import make_session
 from nomenklatura.judgement import Judgement
-from nomenklatura.resolver import Resolver
+from nomenklatura.resolver import Identifier, Resolver
 
 from muckrake.dedupe.backup import export_judgements, import_judgements
 
@@ -257,3 +257,64 @@ def test_a_default_export_restores_every_judgement_a_person_made(tmp_path: Path)
             assert _kind(fresh.get_judgement(left, right)) == _kind(judgement), (seed, left, right)
         _assert_consistent(fresh, seed)
         cm.__exit__(None, None, None)
+
+
+def test_a_cluster_xref_rebuilt_here_keeps_its_id_here(tmp_path: Path) -> None:
+    # #101: the file's xref cluster has another NK- ID than the one xref made here.
+    def build(r: Resolver) -> None:
+        cluster = r.decide("a1", "a2", Judgement.POSITIVE, user="muckrake/xref")
+        r.decide("b1", cluster, Judgement.POSITIVE, user="warren")
+        r.decide("c1", cluster, Judgement.NEGATIVE, user="warren")
+
+    path = _export(tmp_path, build)
+    cm, here = _resolver(f"sqlite:///{tmp_path / 'here.db'}")
+    local = here.decide("a1", "a2", Judgement.POSITIVE, user="muckrake/xref")
+
+    import_judgements(here, path)
+
+    # The person's judgements land on the cluster, which keeps its ID and no other.
+    assert here.get_canonical("a1") == local
+    assert here.get_canonical("b1") == local
+    assert here.get_judgement("c1", "a1") == Judgement.NEGATIVE
+    cluster_ids = {
+        node.id for node in here.connected(Identifier.get("a1")) if node.id.startswith("NK-")
+    }
+    assert cluster_ids == {local}
+    cm.__exit__(None, None, None)
+
+
+def test_an_org_id_in_a_file_cluster_is_never_renamed(tmp_path: Path) -> None:
+    def build(r: Resolver) -> None:
+        r.decide("a1", "MD-IDNO-1003600158022", Judgement.POSITIVE, user="warren")
+
+    path = _export(tmp_path, build)
+    cm, here = _resolver(f"sqlite:///{tmp_path / 'here.db'}")
+    local = here.decide("a1", "a2", Judgement.POSITIVE, user="muckrake/xref")
+
+    import_judgements(here, path)
+
+    # A real entity, not a cluster ID: it joins the cluster as itself.
+    assert here.get_judgement("MD-IDNO-1003600158022", "a2") == Judgement.POSITIVE
+    assert "MD-IDNO-1003600158022" in {n.id for n in here.connected(Identifier.get(local))}
+    cm.__exit__(None, None, None)
+
+
+def test_two_file_clusters_joined_by_a_person_map_to_the_one_here(tmp_path: Path) -> None:
+    # The file joins two xref clusters with an edge between their NK- IDs; here
+    # xref made them one cluster. Both IDs stand for it, and that edge goes.
+    def build(r: Resolver) -> None:
+        left = r.decide("a1", "a2", Judgement.POSITIVE, user="muckrake/xref")
+        right = r.decide("b1", "b2", Judgement.POSITIVE, user="muckrake/xref")
+        r.decide(left, right, Judgement.POSITIVE, user="warren")
+
+    path = _export(tmp_path, build)
+    cm, here = _resolver(f"sqlite:///{tmp_path / 'here.db'}")
+    local = here.decide("a1", "a2", Judgement.POSITIVE, user="muckrake/xref")
+    for entity in ("b1", "b2"):
+        here.decide(entity, local, Judgement.POSITIVE, user="muckrake/xref")
+
+    result = import_judgements(here, path)
+
+    assert result.imported == 0 and result.blocked == 0
+    assert {here.get_canonical(e) for e in ("a1", "a2", "b1", "b2")} == {local}
+    cm.__exit__(None, None, None)

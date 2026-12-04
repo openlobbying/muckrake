@@ -77,6 +77,10 @@ version can change behaviour.
 
 ### Fixed
 
+- `resolver-import` no longer gives a cluster a second `NK-` ID when xref has
+  already rebuilt it here under another one: the file's ID stands for the
+  cluster here, and its judgements are made against the ID here
+  ([#101](https://github.com/openlobbying/muckrake/issues/101)).
 - `dedupe-edges` compares each edge with the latest end date of the edges chained
   before it, not only the last one's, so an edge inside a longer one is merged
   ([#149](https://github.com/openlobbying/muckrake/issues/149)).
