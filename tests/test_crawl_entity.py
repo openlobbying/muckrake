@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -206,3 +207,10 @@ def test_type_lookup_can_drop_a_value_or_give_several(with_lookups: Dataset) -> 
     # Values no lookup matches are cleaned and checked as before.
     person.add("birthDate", "not a date")
     assert [w["reason"] for w in warnings(with_lookups)] == [REJECTED]
+
+
+def test_run_time_is_naive_utc(dataset: Dataset) -> None:
+    # first_seen, last_seen and the observations store keep naive UTC times.
+    run_time = datetime.fromisoformat(dataset.run_time)
+    assert run_time.tzinfo is None
+    assert abs(run_time - datetime.now(UTC).replace(tzinfo=None)) < timedelta(minutes=1)

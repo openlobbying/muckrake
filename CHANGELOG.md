@@ -14,6 +14,21 @@ version can change behaviour.
   `original_value`; a value mapped to nothing is dropped without a warning
   ([#117](https://github.com/openlobbying/muckrake/issues/117)).
 
+### Fixed
+
+- `import muckrake` with schema extensions no longer leaves a new
+  `muckrake-ftm-model-*` directory in the temporary directory each time: the
+  merged model goes in one named after a hash of its files, made once and reused
+  ([#143](https://github.com/openlobbying/muckrake/issues/143)). Directories left
+  by earlier versions can be deleted.
+- `.env` is loaded when `muckrake` is imported, before followthemoney and
+  nomenklatura read their settings, so `NOMENKLATURA_*` variables (such as
+  `NOMENKLATURA_DUCKDB_MEMORY`) and `MUCKRAKE_FTM_SCHEMA_PATHS` set there now take
+  effect ([#119](https://github.com/openlobbying/muckrake/issues/119)).
+- `Dataset.run_time` no longer uses the deprecated `datetime.utcnow()`, which
+  warned once per dataset made. The value is the same naive UTC time
+  ([#144](https://github.com/openlobbying/muckrake/issues/144)).
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster
