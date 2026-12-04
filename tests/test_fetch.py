@@ -1,3 +1,4 @@
+import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -5,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 import requests
 
-from muckrake.extract.fetch import fetch_text, get_session, make_session
+from muckrake.extract.fetch import cache_window, fetch_file, fetch_text, get_session, make_session
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -71,3 +72,55 @@ def test_per_host_min_interval(server_url, monkeypatch):
 
 def test_shared_session_is_reused():
     assert get_session() is get_session()
+
+
+def _age(path, days: float) -> None:
+    then = time.time() - days * 86400
+    os.utime(path, (then, then))
+
+
+def test_fetch_file_reuses_a_file_younger_than_its_window(server_url, tmp_path):
+    path = fetch_file(server_url, "a.txt", tmp_path, cache_days=7)
+    assert path.read_text() == "ok"
+    path.write_text("cached")
+    _age(path, 3)
+    assert fetch_file(server_url, "a.txt", tmp_path, cache_days=7).read_text() == "cached"
+    assert len(Handler.request_times) == 1
+
+
+def test_fetch_file_fetches_an_older_file_again(server_url, tmp_path):
+    path = tmp_path / "a.txt"
+    path.write_text("stale")
+    _age(path, 10)
+    assert fetch_file(server_url, "a.txt", tmp_path, cache_days=7).read_text() == "ok"
+    assert len(Handler.request_times) == 1
+
+
+def test_fetch_file_without_a_window_keeps_the_file(server_url, tmp_path):
+    path = tmp_path / "a.txt"
+    path.write_text("old")
+    _age(path, 1000)
+    assert fetch_file(server_url, "a.txt", tmp_path).read_text() == "old"
+    assert Handler.request_times == []
+
+
+def test_cache_max_age_only_lengthens_a_window(server_url, tmp_path, monkeypatch):
+    path = tmp_path / "a.txt"
+    path.write_text("cached")
+    _age(path, 10)
+    monkeypatch.setenv("MUCKRAKE_CACHE_MAX_AGE_DAYS", "365")
+    assert fetch_file(server_url, "a.txt", tmp_path, cache_days=7).read_text() == "cached"
+    # Set shorter than the crawler's window, it changes nothing.
+    monkeypatch.setenv("MUCKRAKE_CACHE_MAX_AGE_DAYS", "1")
+    assert fetch_file(server_url, "a.txt", tmp_path, cache_days=30).read_text() == "cached"
+    assert Handler.request_times == []
+    assert cache_window(None) is None
+    assert cache_window(30) == 30
+
+
+def test_a_failed_download_leaves_no_file(server_url, tmp_path):
+    Handler.failures_remaining = 10
+    session = make_session(retries=0, backoff_factor=0.01)
+    with pytest.raises(requests.exceptions.HTTPError):
+        fetch_file(server_url, "a.txt", tmp_path, session=session)
+    assert list(tmp_path.iterdir()) == []

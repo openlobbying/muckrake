@@ -277,8 +277,9 @@ class ReleaseChecks:
     references: dict[str, ReferenceReport]
 
 
-def run_checks(pack_path: Path, work_dir: Path, linker: Linker[Any]) -> ReleaseChecks:
-    """Count what assertions and the reference check need, in one read of the pack.
+def run_checks(pack_paths: list[Path], work_dir: Path, linker: Linker[Any]) -> ReleaseChecks:
+    """Count what assertions and the reference check need, in one read of the
+    release's packs (its own, or its input runs' one after the other).
 
     ``linker`` is the resolver the release will be published with: a reference
     to an entity merged into one that is in the release doesn't dangle.
@@ -286,14 +287,14 @@ def run_checks(pack_path: Path, work_dir: Path, linker: Linker[Any]) -> ReleaseC
     """
     conn = duck.connect(work_dir / "checks.duckdb", temp_directory=work_dir / "checks.tmp")
     try:
-        _load_statements(conn, pack_path)
+        load_pack(conn, pack_paths)
         _load_canonical_ids(conn, linker)
-        return ReleaseChecks(stats=_dataset_stats(conn), references=_references(conn))
+        return ReleaseChecks(stats=dataset_stats(conn), references=_references(conn))
     finally:
         conn.close()
 
 
-def _load_statements(conn: Any, pack_path: Path) -> None:
+def load_pack(conn: Any, pack_paths: list[Path]) -> None:
     # Which (schema, property) pairs hold entity references and countries. The
     # pack names a property by the statement's schema (`Company:country`), not the
     # schema that defines it (`Thing:country`), so list them under every schema.
@@ -326,7 +327,7 @@ def _load_statements(conn: Any, pack_path: Path) -> None:
         LEFT JOIN typed_props AS t ON t.qname = s.prop
         WHERE s.entity_id IS NOT NULL
         """,
-        {"path": str(pack_path)},
+        {"path": [str(path) for path in pack_paths]},
     )
     conn.execute("RESET disabled_optimizers")
 
@@ -382,7 +383,7 @@ def _create_schemata_table(conn: Any, table: str, keys: tuple[str, ...], source:
     )
 
 
-def _dataset_stats(conn: Any) -> dict[str, DatasetStats]:
+def dataset_stats(conn: Any) -> dict[str, DatasetStats]:
     # An entity's schemata, as one key: statements of one entity may name a
     # parent schema (LegalEntity) as well as the entity's own (Company).
     _create_schemata_table(
