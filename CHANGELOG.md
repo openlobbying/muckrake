@@ -34,6 +34,12 @@ version can change behaviour.
 
 ### Fixed
 
+- A crawl killed outright (the OOM killer, `kill -9`) no longer stays `running`
+  for good. Runs record their host and process ID (new `host` and `pid` columns
+  on `dataset_runs`, added on start-up), and `crawl` and `artifact-prune` mark a
+  run whose process is gone from this machine `failed`, recording the pack and
+  unit ledger it left so `artifact-prune` can delete them later
+  ([#127](https://github.com/openlobbying/muckrake/issues/127)).
 - On SQLite, `dataset_runs` and `releases` use `AUTOINCREMENT`, so deleting the
   latest run or release no longer hands its ID, and its artifact keys, to the next
   one. Existing SQLite tables are rebuilt on start-up

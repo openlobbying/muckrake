@@ -409,8 +409,13 @@ were built from. Of each dataset it keeps the `--keep-runs` latest runs
 (default 3), and, whatever their age, the latest successful or `partial` run
 (what `release-build` takes), the run the next crawl reads `first_seen` dates
 from, the latest crawl (for `--retry-failed`) and any run still marked
-`running`. muckrake can't tell a running crawl from one that was killed, so it
-lists those for you to check. Without `--yes` it only lists what it would delete
+`running`. Each run records the machine and process running it: before a crawl
+starts, and before `artifact-prune` plans, a run still marked `running` whose
+process is gone from this machine is marked `failed`, and the pack and unit
+ledger it left are recorded, so `--retry-failed` and later prunes treat it as any
+failed crawl. A run started on another machine or container (whose host name
+differs), or before muckrake recorded the process, can't be checked: those are
+listed for you to check. Without `--yes` it only lists what it would delete
 and how much space that frees. It deletes only files recorded in the working
 database: the runs and releases stay there, with their artifacts marked
 deleted, so `load --run-id` and `release-publish` of a pruned one fail with "has
