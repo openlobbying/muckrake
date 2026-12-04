@@ -302,6 +302,12 @@ and fails if any dataset has none, so name the datasets you want when some have
 never been crawled. Set `MUCKRAKE_PUBLISHED_DATABASE_URL` to a separate database
 before publishing.
 
+A release is its input runs: unless an approved NER split changes their
+statements, it stores no pack of its own, and `release-publish` reads the runs'
+packs one after the other. `artifact-prune` keeps the inputs of every release it
+keeps, so they're there to publish; a release whose input pack was deleted can't
+be published. A release with NER splits writes its own pack.
+
 #### Release checks: assertions and references
 
 Before storing a release, `release-build` checks each dataset's statements against
@@ -360,7 +366,7 @@ assertion results (`bound`, `metric`, the schema, property or country, `threshol
 e.g. `Ownership:asset`) and target schema, with up to five `source -> target`
 examples each.
 
-The checks run in DuckDB over the release pack, in the build's temporary directory
+The checks run in DuckDB over the release's packs, in the build's temporary directory
 (set `TMPDIR` where `/tmp` is a small RAM disk), and spill to disk past DuckDB's
 memory limit. Without `NOMENKLATURA_DUCKDB_MEMORY` (MB) and
 `NOMENKLATURA_DUCKDB_THREADS`, DuckDB may use about 80% of RAM and a thread per
@@ -387,8 +393,8 @@ previous statements with the current resolver.
 ### Deleting old artifacts
 
 Every crawl keeps its statements pack, unit ledger and manifest under
-`MUCKRAKE_ARTIFACT_PATH`, and every release another pack, so the directory grows
-with each run. `artifact-prune` deletes the artifacts nothing needs any more:
+`MUCKRAKE_ARTIFACT_PATH`, and a release with NER splits another pack, so the
+directory grows with each run. `artifact-prune` deletes the artifacts nothing needs any more:
 
 ```bash
 uv run muckrake artifact-prune                    # list what it would delete

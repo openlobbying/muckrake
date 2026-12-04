@@ -8,6 +8,14 @@ version can change behaviour.
 
 ### Changed
 
+- A release without NER splits stores no pack of its own: `release-build` checks
+  its input runs' packs in place, and `release-publish` reads them one after the
+  other. Each release used to store another full copy of its inputs (6.7 GB a
+  release for one project). A release with NER splits still writes its pack
+  ([#92](https://github.com/openlobbying/muckrake/issues/92)).
+
+### Changed
+
 - `release-publish` on Postgres streams the release pack's bytes into `COPY` and
   derives the published columns in SQL, instead of parsing every statement in
   Python. On 12.4M statements, the publish took 143 s instead of 211 s, and its
