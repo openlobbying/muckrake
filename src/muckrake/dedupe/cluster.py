@@ -324,11 +324,23 @@ def get_next_dedupe_cluster(
         _delete_expired_locks(conn, now)
         _delete_expired_skips(conn, now)
         current_locks = _get_user_locks(conn, user_id, now)
-        if current_locks:
-            payload = _build_locked_cluster_payload(current_locks)
-            if payload is not None:
-                return payload
-            _release_locks(conn, [lock["pair_key"] for lock in current_locks])
+    if current_locks:
+        # A held pair judged elsewhere since it was locked (in the TUI, by an import
+        # or by xref) is no longer the reviewer's to judge, as in the pair review.
+        with open_resolver() as resolver:
+            judged = {
+                lock["pair_key"]
+                for lock in current_locks
+                if not resolver.check_candidate(lock["left_id"], lock["right_id"])
+            }
+        current_locks = [lock for lock in current_locks if lock["pair_key"] not in judged]
+        payload = _build_locked_cluster_payload(current_locks)
+        with engine.begin() as conn:
+            if payload is None:
+                judged |= {lock["pair_key"] for lock in current_locks}
+            _release_locks(conn, judged)
+        if payload is not None:
+            return payload
 
     with engine.begin() as conn:
         _delete_expired_skips(conn, now)
@@ -477,6 +489,11 @@ def record_dedupe_cluster_judgement(
             _delete_expired_locks(conn, now)
             _delete_expired_skips(conn, now)
             _assert_cluster_locked_to_user(conn, locked_pairs, user_id, now)
+        # Checked before deciding any: a judgement made elsewhere while the cluster
+        # was locked must not be replaced by this one.
+        for pair in selected_pairs:
+            if not resolver.check_candidate(pair["left_id"], pair["right_id"]):
+                raise ValueError("This candidate has already been judged.")
 
         canonical_id: str | None = None
         for pair in selected_pairs:

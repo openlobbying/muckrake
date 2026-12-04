@@ -25,6 +25,8 @@ if TYPE_CHECKING:
 # Fixed reasons, so the run's stats count them.
 REJECTED = "value rejected by its type"
 TOO_LONG = "value too long for its type"
+# The ``origin`` of a statement whose value a ``type.<name>`` lookup gave.
+LOOKUP = "lookup"
 
 # How much of a value a warning quotes: enough to recognise it in the source,
 # without copying a 70,000-character text into the logs and run stats.
@@ -43,6 +45,12 @@ class CrawlEntity(StatementEntity):
     ``strict=False`` to ``add`` or ``set``: values the type rejects are then
     dropped silently, as in followthemoney. Over-long values are still reported,
     since no crawler means to drop those.
+
+    A ``type.<type name>`` lookup in the dataset's ``config.yml`` maps a known
+    bad value before cleaning (``31.02.2020`` to ``2020-02-29``, say): the
+    statements it gives have ``origin="lookup"`` and the source's value as
+    ``original_value``, and a value it maps to nothing is dropped without a
+    warning, as the config decided.
 
     Without a ``runner`` (an entity built by followthemoney itself, e.g. via
     ``from_statements``) it behaves exactly like ``StatementEntity``.
@@ -149,6 +157,66 @@ class CrawlEntity(StatementEntity):
     ) -> str | None:
         # Empty values and stub properties are the parent's business: it ignores
         # the first and refuses (or, when quiet, ignores) the second.
+        if self.runner is not None and value and not prop.stub and not cleaned:
+            # A ``type.<name>`` lookup in the dataset's config fixes a known bad
+            # value once, before cleaning: it maps the value to others (perhaps
+            # none, dropping it as the config decided), each marked as a lookup's.
+            lookup = self.runner.lookups.get(f"type.{prop.type.name}")
+            result = lookup.match(value) if lookup is not None else None
+            if result is not None:
+                added = None
+                for mapped in result.values:
+                    added = self._checked_add(
+                        prop,
+                        mapped,
+                        fuzzy=fuzzy,
+                        format=format,
+                        quiet=quiet,
+                        schema=schema,
+                        dataset=dataset,
+                        seen=seen,
+                        lang=lang,
+                        original_value=original_value or value,
+                        origin=LOOKUP,
+                        external=external,
+                        strict=strict,
+                    )
+                return added
+        return self._checked_add(
+            prop,
+            value,
+            cleaned=cleaned,
+            fuzzy=fuzzy,
+            format=format,
+            quiet=quiet,
+            schema=schema,
+            dataset=dataset,
+            seen=seen,
+            lang=lang,
+            original_value=original_value,
+            origin=origin,
+            external=external,
+            strict=strict,
+        )
+
+    def _checked_add(
+        self,
+        prop: Property,
+        value: str | None,
+        cleaned: bool = False,
+        fuzzy: bool = False,
+        format: str | None = None,
+        quiet: bool = False,
+        schema: str | None = None,
+        dataset: str | None = None,
+        seen: str | None = None,
+        lang: str | None = None,
+        original_value: str | None = None,
+        origin: str | None = None,
+        external: bool = False,
+        strict: bool = True,
+    ) -> str | None:
+        """Clean a value as the parent would, report it if dropped, then add it."""
         if self.runner is not None and value and not prop.stub:
             # The same cleaning the parent does, done here to see its result.
             clean = (
