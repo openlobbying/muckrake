@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from sqlalchemy import Table, delete, func, select
+from sqlalchemy import Table, delete, func, select, text
 
 from muckrake.artifacts import (
     ArtifactExistsError,
@@ -188,13 +188,19 @@ def test_get_latest_successful_artifact_prefers_latest_succeeded():
 # that row is gone, so deleting the latest row is how a working database that was
 # reset (with the artifact directory kept) hands out an ID whose key is taken.
 def _forget_latest(table: Table, children: dict[Table, str]) -> int:
-    """Delete the latest row of ``table`` and the rows of ``children`` that point to it."""
+    """Delete the latest row of ``table`` and the rows of ``children`` that point to it,
+    and rewind the table's ID sequence, so the next row gets the deleted row's ID: as
+    in a working database that was reset while the artifact store was kept."""
     engine = init_database()
     with engine.begin() as conn:
         latest = conn.execute(select(func.max(table.c.id))).scalar_one()
         for child, column in children.items():
             conn.execute(delete(child).where(child.c[column] == latest))
         conn.execute(delete(table).where(table.c.id == latest))
+        conn.execute(
+            text("UPDATE sqlite_sequence SET seq = :seq WHERE name = :name"),
+            {"seq": latest - 1, "name": table.name},
+        )
     return int(latest)
 
 
@@ -230,7 +236,7 @@ def test_crawl_refuses_to_overwrite_a_runs_pack(tmp_path: Path, monkeypatch: pyt
     assert "already exists" in (run.error_message or "")
 
 
-def test_release_build_refuses_to_overwrite_a_releases_pack(make_dataset):
+def test_release_build_refuses_to_overwrite_a_releases_artifacts(make_dataset):
     name, pack_path = make_dataset([{"schema": "Company", "properties": {"name": ["ACME"]}}])
     init_database()
     run = create_dataset_run(dataset_name=name)
@@ -253,11 +259,12 @@ def test_release_build_refuses_to_overwrite_a_releases_pack(make_dataset):
         table: "release_id" for table in (get_release_inputs_table(), get_release_artifacts_table())
     }
     assert _forget_latest(get_releases_table(), children) == release_id
-    release_pack = get_artifact_store().resolve_path(f"releases/{release_id}/statements.pack.csv")
-    before = release_pack.read_bytes()
+    # Without NER splits a release stores no pack, only its manifest.
+    manifest = get_artifact_store().resolve_path(f"releases/{release_id}/manifest.json")
+    before = manifest.read_bytes()
 
     with pytest.raises(ArtifactExistsError):
         run_release_build([name])
-    assert release_pack.read_bytes() == before
+    assert manifest.read_bytes() == before
     release = get_release(release_id)
     assert release is not None and release.status == "failed"

@@ -2,6 +2,7 @@ import json
 import logging
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any, NamedTuple
 
 from followthemoney import model
 from followthemoney.statement import Statement
@@ -10,9 +11,31 @@ from org_id import make_hashed_id
 from sqlalchemy import text
 
 from .pipeline import text_fingerprint
-from .storage import get_connection
+from .storage import get_connection, review_kind
 
 log = logging.getLogger(__name__)
+
+
+class ApprovedSplit(NamedTuple):
+    """An approved extraction, and how it was decided (``review_kind``)."""
+
+    extraction: Any
+    kind: str
+
+
+class Fragment(NamedTuple):
+    """An entity a split creates, with the ``origin`` its statements get."""
+
+    id: str
+    schema: str
+    properties: dict[str, list[str]]
+    origin: str
+
+
+def split_origin(kind: str) -> str:
+    """The statement ``origin`` of what a split decided by ``kind`` creates:
+    ``ner:automatic``, ``ner:model`` or ``ner:human``."""
+    return f"ner:{kind}"
 
 
 def _can_use_replacement(schema_name: str, prop_name: str, target_schema: str) -> bool:
@@ -35,7 +58,7 @@ def _can_use_replacement(schema_name: str, prop_name: str, target_schema: str) -
         return False
 
 
-def _clone_statement(stmt: Statement, value: str) -> Statement:
+def _clone_statement(stmt: Statement, value: str, origin: str) -> Statement:
     return Statement(
         entity_id=stmt.entity_id,
         prop=stmt.prop,
@@ -49,20 +72,27 @@ def _clone_statement(stmt: Statement, value: str) -> Statement:
         id=None,
         canonical_id=None,
         last_seen=stmt.last_seen,
-        origin=stmt.origin,
+        origin=origin,
     )
 
 
-def load_approved_candidates() -> dict[tuple[str, str], dict]:
+def load_approved_candidates() -> dict[str, dict[tuple[str, str], ApprovedSplit]]:
+    """Approved extractions by dataset, then by ``(property, value fingerprint)``.
+
+    A candidate applies only to the dataset it was approved for: the same text in
+    another dataset may name other things, and needs its own review.
+    """
     try:
         conn = get_connection()
         rows = conn.execute(
             text(
                 """
             SELECT
+                dataset,
                 property_name,
                 fingerprint,
-                extraction_json
+                extraction_json,
+                reviewer
             FROM ner_candidates
             WHERE status = 'approved'
             ORDER BY updated_at DESC, id DESC
@@ -72,14 +102,15 @@ def load_approved_candidates() -> dict[tuple[str, str], dict]:
     except Exception:
         return {}
 
-    out: dict[tuple[str, str], dict] = {}
+    out: dict[str, dict[tuple[str, str], ApprovedSplit]] = {}
     for row in rows:
         mapping = row._mapping
+        approved = out.setdefault(mapping["dataset"], {})
         key = (mapping["property_name"], mapping["fingerprint"])
-        if key in out:
+        if key in approved:
             continue
         try:
-            out[key] = json.loads(mapping["extraction_json"])
+            extraction = json.loads(mapping["extraction_json"])
         except json.JSONDecodeError:
             log.warning(
                 "Invalid extraction JSON for %s:%s",
@@ -87,6 +118,7 @@ def load_approved_candidates() -> dict[tuple[str, str], dict]:
                 mapping["fingerprint"],
             )
             continue
+        approved[key] = ApprovedSplit(extraction, review_kind(mapping["reviewer"]))
     conn.close()
     return out
 
@@ -109,9 +141,9 @@ def _resolve_refs(props: dict[str, list[str]], key_to_id: dict[str, str]) -> dic
 
 
 def build_replacement_plan(
-    pack_path: Path, candidates: dict[tuple[str, str], dict]
-) -> dict[str, list[tuple[str, str, dict[str, list[str]]]]]:
-    replacements: dict[str, list[tuple[str, str, dict[str, list[str]]]]] = {}
+    pack_path: Path, candidates: dict[tuple[str, str], ApprovedSplit]
+) -> dict[str, list[Fragment]]:
+    replacements: dict[str, list[Fragment]] = {}
     if not candidates:
         # Nothing to look for, so the pack needn't be read.
         return replacements
@@ -125,7 +157,7 @@ def build_replacement_plan(
             if candidate is None:
                 continue
 
-            entities = candidate
+            entities = candidate.extraction
             if not isinstance(entities, list) or not entities:
                 continue
 
@@ -199,11 +231,12 @@ def build_replacement_plan(
                     if local_key:
                         key_to_id[local_key] = new_id
 
-            fragments: list[tuple[str, str, dict[str, list[str]]]] = []
+            origin = split_origin(candidate.kind)
+            fragments: list[Fragment] = []
             for index, (_, schema, clean_props) in enumerate(prelim):
                 resolved_props = _resolve_refs(clean_props, key_to_id)
                 if resolved_props:
-                    fragments.append((ids[index], schema, resolved_props))
+                    fragments.append(Fragment(ids[index], schema, resolved_props, origin))
 
             if fragments:
                 replacements[stmt.entity_id] = fragments
@@ -213,8 +246,12 @@ def build_replacement_plan(
 def iter_transformed_statements(
     pack_path: Path,
     dataset_name: str,
-    replacements: dict[str, list[tuple[str, str, dict[str, list[str]]]]],
+    replacements: dict[str, list[Fragment]],
 ) -> Iterator[Statement]:
+    """The pack's statements with the approved splits applied: a split entity's
+    statements are left out, references to it point at its fragments, and the
+    fragments are added. Statements a split creates or rewrites carry its
+    ``origin`` (``split_origin``), so readers can tell how it was decided."""
     emitted_new_entities: set[str] = set()
 
     with open(pack_path, "rb") as fh:
@@ -223,42 +260,47 @@ def iter_transformed_statements(
                 continue
 
             if stmt.prop_type == "entity" and stmt.value in replacements:
-                for new_id, new_schema, _ in replacements[stmt.value]:
-                    if not _can_use_replacement(stmt.schema, stmt.prop, new_schema):
+                for fragment in replacements[stmt.value]:
+                    if not _can_use_replacement(stmt.schema, stmt.prop, fragment.schema):
                         continue
-                    yield _clone_statement(stmt, new_id)
+                    yield _clone_statement(stmt, fragment.id, fragment.origin)
                 continue
 
             yield stmt
 
     for fragments in replacements.values():
-        for new_id, schema, properties in fragments:
-            if new_id in emitted_new_entities:
+        for fragment in fragments:
+            if fragment.id in emitted_new_entities:
                 continue
-            emitted_new_entities.add(new_id)
+            emitted_new_entities.add(fragment.id)
             yield Statement(
-                entity_id=new_id,
+                entity_id=fragment.id,
                 prop="id",
-                schema=schema,
-                value=new_id,
+                schema=fragment.schema,
+                value=fragment.id,
                 dataset=dataset_name,
+                origin=fragment.origin,
             )
-            for prop_name, values in properties.items():
+            for prop_name, values in fragment.properties.items():
                 for value in values:
                     yield Statement(
-                        entity_id=new_id,
+                        entity_id=fragment.id,
                         prop=prop_name,
-                        schema=schema,
+                        schema=fragment.schema,
                         value=value,
                         dataset=dataset_name,
+                        origin=fragment.origin,
                     )
 
 
 def plan_replacements(
-    dataset_name: str, pack_path: Path, candidates: dict[tuple[str, str], dict]
-) -> dict[str, list[tuple[str, str, dict[str, list[str]]]]]:
-    """The approved NER replacements that apply to a dataset's pack."""
-    replacements = build_replacement_plan(pack_path, candidates)
+    dataset_name: str, pack_path: Path, candidates: dict[str, dict[tuple[str, str], ApprovedSplit]]
+) -> dict[str, list[Fragment]]:
+    """The approved NER replacements that apply to a dataset's pack.
+
+    ``candidates`` is ``load_approved_candidates()``: only this dataset's apply.
+    """
+    replacements = build_replacement_plan(pack_path, candidates.get(dataset_name, {}))
     if replacements:
         log.info(
             "Applying NER replacements for %s entities in %s",

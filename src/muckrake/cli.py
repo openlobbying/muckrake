@@ -7,7 +7,7 @@ from pathlib import Path
 import click
 from nomenklatura.matching import DefaultAlgorithm
 
-from muckrake.crawl import run_crawl
+from muckrake.crawl import close_dead_runs, run_crawl
 from muckrake.dataset import clear_dataset, find_datasets, list_datasets, load_config
 from muckrake.db import open_resolver
 from muckrake.dedupe import (
@@ -166,25 +166,9 @@ def crawl(dataset_name, output, clear, retry_failed):
         sys.exit(1)
 
     for config in configs:
-        ds = load_config(config)
-        quiet_loggers = {}
-        if ds.name == "meetings":
-            for logger_name in (
-                "muckrake.dataset",
-                "muckrake.crawl",
-                "muckrake.extract.fetch",
-            ):
-                logger = logging.getLogger(logger_name)
-                quiet_loggers[logger_name] = logger.level
-                logger.setLevel(logging.WARNING)
-
-        try:
-            if clear:
-                clear_dataset(ds.name)
-            run_crawl(config, output, retry_failed=retry_failed)
-        finally:
-            for logger_name, level in quiet_loggers.items():
-                logging.getLogger(logger_name).setLevel(level)
+        if clear:
+            clear_dataset(load_config(config).name)
+        run_crawl(config, output, retry_failed=retry_failed)
 
 
 @cli.command("list")
@@ -639,19 +623,38 @@ def ner_import(path):
     help="Build even if DATASET fails a `min` assertion; the manifest records the "
     "override. Repeat for several datasets.",
 )
-def release_build(dataset_name, notes, allow_failed_assertions):
+@click.option(
+    "--allow-incomplete",
+    "allow_incomplete",
+    multiple=True,
+    metavar="DATASET",
+    help="Build even if DATASET's partial run is below its min_unit_success; the "
+    "manifest records the override. Repeat for several datasets.",
+)
+@click.option(
+    "--exclude",
+    multiple=True,
+    metavar="DATASET",
+    help="Leave DATASET out of the release (one with no successful run, say); the "
+    "manifest records it. Repeat for several datasets.",
+)
+def release_build(dataset_name, notes, allow_failed_assertions, allow_incomplete, exclude):
     """Build an immutable release artifact from dataset runs.
 
-    Each dataset's statements are checked against the `assertions:` in its
-    config, and entity references are checked against the release. A failed
-    `min` assertion fails the build; failed `max` assertions and broken
-    references are logged and recorded in the release manifest.
+    Each dataset needs a successful or partial run, and a partial run as many
+    successful units as its config's `min_unit_success` asks. Each dataset's
+    statements are checked against the `assertions:` in its config, and entity
+    references against the release. A failed `min` assertion fails the build;
+    failed `max` assertions and broken references are logged and recorded in
+    the release manifest.
     """
     try:
         release_id = run_release_build(
             dataset_name or None,
             notes=notes,
             allow_failed_assertions=allow_failed_assertions,
+            allow_incomplete=allow_incomplete,
+            exclude=exclude,
         )
         click.echo(f"Built release {release_id}")
     except Exception as e:
@@ -726,9 +729,11 @@ def artifact_prune(keep_runs, keep_releases, yes):
     each dataset's latest successful run, the run the next crawl reads first_seen
     dates from, its latest crawl (for --retry-failed) and runs still running.
     The runs and releases stay in the database, with their artifacts marked
-    deleted.
+    deleted. Runs whose process is gone from this machine are first marked
+    failed, with their files recorded.
     """
     try:
+        close_dead_runs()
         plan = plan_prune(keep_runs=keep_runs, keep_releases=keep_releases)
         for run_id, reasons in sorted(plan.kept_runs.items()):
             log.info("Keeping run %s: %s", run_id, "; ".join(reasons))

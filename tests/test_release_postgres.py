@@ -6,20 +6,25 @@ provides one); the rest of the suite uses SQLite.
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 from pathlib import Path
 
 import pytest
 from followthemoney.statement import Statement
-from followthemoney.statement.serialize import PackStatementWriter
+from followthemoney.statement.serialize import PackStatementWriter, read_pack_statements
 from nomenklatura.db import get_engine, make_statement_table
+from nomenklatura.judgement import Judgement
 from sqlalchemy import MetaData, text
 from test_release import _register_successful_run
 
 import muckrake.release as release_module
 from muckrake import settings
 from muckrake.dataset import Dataset, get_dataset_path
+from muckrake.db import open_resolver
+from muckrake.packcopy import PACK_LOAD_COLUMNS
 from muckrake.release import run_release_build, run_release_publish
 from muckrake.search import postgres_search_ready as search_postgres_ready
 from muckrake.search import search_entities
@@ -44,6 +49,12 @@ def _query(sql: str) -> list:
     assert POSTGRES_URL is not None
     with get_engine(POSTGRES_URL).connect() as conn:
         return list(conn.execute(text(sql)))
+
+
+def _query_mappings(sql: str) -> list:
+    assert POSTGRES_URL is not None
+    with get_engine(POSTGRES_URL).connect() as conn:
+        return list(conn.execute(text(sql)).mappings())
 
 
 def _entities(name: str):
@@ -174,14 +185,11 @@ def test_failed_publish_keeps_previous_release(make_dataset, published_postgres,
     _publish(name, pack_path)
     release_id = run_release_build([name])
 
-    real = release_module.read_pack_statements
+    # Fail once statement_new is filled and indexed, before the swap.
+    def broken(conn, table="statement"):
+        raise RuntimeError("publish interrupted")
 
-    def broken(fh):
-        for stmt in real(fh):
-            yield stmt
-            raise RuntimeError("publish interrupted")
-
-    monkeypatch.setattr(release_module, "read_pack_statements", broken)
+    monkeypatch.setattr(release_module, "create_identifier_index", broken)
     with pytest.raises(RuntimeError, match="publish interrupted"):
         run_release_publish(release_id)
 
@@ -295,3 +303,142 @@ def test_load_analyses_on_postgres(make_dataset, published_postgres, monkeypatch
         "FROM pg_stat_user_tables WHERE relname = 'statement'"
     )
     assert (live, analysed, vacuumed) == (2, True, False)
+
+
+def test_published_rows_match_reading_the_pack_in_python(make_dataset, published_postgres):
+    # The publish derives each row in SQL from the pack's text (#91). It must
+    # give the rows followthemoney's reader and `Statement.to_db_row` give.
+    name, _ = make_dataset(write_pack=False)
+    pack_path = get_dataset_path(name) / "statements.pack.csv"
+    pack_path.parent.mkdir(parents=True, exist_ok=True)
+    seen = "2026-01-02T03:04:05.678901"
+    later = "2026-02-03T04:05:06"
+    rows = [
+        # entity_id, prop, value, dataset, lang, original_value, origin, external,
+        # first_seen, last_seen, id
+        [
+            "a1",
+            "Company:name",
+            'ACME, "the" Ltd\nsecond line',
+            name,
+            "eng",
+            "",
+            "",
+            "",
+            seen,
+            later,
+            "s1",
+        ],
+        # A date keeps no language; an original value equal to the value is none.
+        [
+            "a1",
+            "Company:incorporationDate",
+            "2001-02",
+            name,
+            "ron",
+            "2001-02",
+            "",
+            "",
+            seen,
+            "",
+            "s2",
+        ],
+        ["a1", "Company:country", "md", name, "", "Moldova", "lookup", "t", seen, later, "s3"],
+        ["a1", "Company:id", "a1", name, "", "", "", "", seen, later, "s4"],
+        # Merged into a1 here, so its canonical ID is a1's.
+        ["a2", "LegalEntity:name", "ACME", name, "", "", "", "", seen, later, "s5"],
+        # An unknown property is dropped, as reading the pack drops it.
+        ["a2", "Company:notAProperty", "x", name, "", "", "", "", seen, later, "s6"],
+        # Repeated: the last row wins, but first_seen comes from the first.
+        ["a3", "Person:name", "Ion", name, "", "", "", "", "2025-01-01T00:00:00", later, "s7"],
+        [
+            "a3",
+            "Person:name",
+            "Ion",
+            name,
+            "",
+            "",
+            "origin2",
+            "",
+            "2026-01-01T00:00:00",
+            later,
+            "s7",
+        ],
+    ]
+    with pack_path.open("w", newline="") as fh:
+        PackStatementWriter(io.StringIO()).close()  # the header, as the writer makes it
+        writer = csv.writer(fh, dialect=csv.unix_dialect, quoting=csv.QUOTE_MINIMAL)
+        writer.writerow(PACK_LOAD_COLUMNS)
+        writer.writerows(rows)
+    with open_resolver() as resolver:
+        resolver.decide("a1", "a2", Judgement.POSITIVE, user="test")
+        canonical = str(resolver.get_canonical("a1"))
+
+    _publish(name, pack_path)
+
+    expected: dict[str, dict] = {}
+    with pack_path.open("rb") as fh:
+        for stmt in read_pack_statements(fh):
+            stmt.canonical_id = canonical if stmt.entity_id in ("a1", "a2") else stmt.entity_id
+            row = stmt.to_db_row()
+            if stmt.id in expected:
+                row["first_seen"] = expected[stmt.id]["first_seen"]
+            expected[stmt.id] = row
+    columns = list(next(iter(expected.values())))
+    published = {
+        row["id"]: dict(row)
+        for row in _query_mappings(f"SELECT {', '.join(columns)} FROM statement")
+    }
+    for row in expected.values():
+        for key in ("first_seen", "last_seen"):
+            row[key] = row[key].replace(tzinfo=None) if row[key] else None
+    assert published == expected
+    assert "s6" not in published
+
+
+def test_a_copy_load_gives_the_rows_the_upsert_gave(make_dataset, published_postgres, monkeypatch):
+    # muckrake#94: on Postgres, load COPYs the packs, in place for a small part of
+    # the table and into a rebuilt table for most of it. Either way its rows are
+    # the row-by-row writer's, and other datasets' rows and the indexes stay.
+    import muckrake.load as load_module
+    from muckrake.store import get_sql_store as real_get_sql_store
+
+    monkeypatch.setattr(
+        load_module,
+        "get_sql_store",
+        lambda names: real_get_sql_store(names, uri=published_postgres),
+    )
+    people = [
+        {"schema": "Person", "properties": {"name": [f"Person {n}"]}, "id": f"p{n}"}
+        for n in range(6)
+    ]
+    other, _ = make_dataset(people)
+    name, _ = make_dataset(
+        [{"schema": "Company", "properties": {"name": ["ACME Ltd"], "country": ["md"]}}]
+    )
+    columns = (
+        "id, entity_id, canonical_id, prop, prop_type, schema, value, original_value, "
+        "dataset, origin, lang, external, first_seen, last_seen"
+    )
+
+    def rows(dataset: str) -> list:
+        return _query(f"SELECT {columns} FROM statement WHERE dataset = '{dataset}' ORDER BY id")
+
+    def indexes() -> list:
+        return _query(
+            "SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'statement' "
+            "ORDER BY indexname"
+        )
+
+    load_module.run_load(other)  # into an empty table: rebuilt
+    others, before = rows(other), indexes()
+    load_module.run_load(name)  # a small part of the table: in place
+    copied = rows(name)
+    load_module.run_load(other)  # most of the table: rebuilt
+    assert rows(other) == others and rows(name) == copied
+    assert indexes() == before
+
+    store = real_get_sql_store([name], uri=published_postgres)
+    with store.writer() as writer:
+        load_module.load_dataset_statements(name, writer)
+    assert copied and copied == rows(name)
