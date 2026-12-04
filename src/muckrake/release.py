@@ -26,7 +26,9 @@ from muckrake.checks import (
     ReleaseChecks,
     check_assertions,
     load_assertions,
+    load_unit_floor,
     run_checks,
+    unit_success,
 )
 from muckrake.dataset import find_datasets, load_config
 from muckrake.db import (
@@ -245,32 +247,56 @@ def run_release_build(
     dataset_names: Iterable[str] | None = None,
     notes: str | None = None,
     allow_failed_assertions: Iterable[str] = (),
+    allow_incomplete: Iterable[str] = (),
+    exclude: Iterable[str] = (),
 ) -> int:
     """Build a release from each dataset's latest successful (or partial) run.
 
-    The release's statements are checked before they are stored (see
-    ``muckrake.checks``): a failed ``min`` assertion fails the build, unless its
-    dataset is named in ``allow_failed_assertions``; the manifest records that
-    override, the assertion results and the reference check.
+    A dataset with no such run fails the build, unless it is in ``exclude``: it
+    is then left out of the release. A ``partial`` run whose share of successful
+    units is below its config's ``min_unit_success`` fails the build too, unless
+    its dataset is in ``allow_incomplete``. The release's statements are checked
+    before they are stored (see ``muckrake.checks``): a failed ``min`` assertion
+    fails the build, unless its dataset is named in ``allow_failed_assertions``.
+    The manifest records every override and exclusion, the assertion results and
+    the reference check.
     """
     configs = _resolve_datasets(dataset_names)
-    selected = list(configs)
-    # Parse every config's assertions before building anything, so a typo in one
-    # fails at once rather than after the pack is written.
-    assertions = {name: load_assertions(path) for name, path in configs.items()}
+    excluded = sorted(set(exclude))
+    for option, names in (
+        ("--exclude", set(excluded)),
+        ("--allow-incomplete", set(allow_incomplete)),
+    ):
+        if unknown := names - set(configs):
+            raise ValueError(
+                f"{option} names datasets not in this release: {', '.join(sorted(unknown))}"
+            )
+    selected = [name for name in configs if name not in excluded]
+    if not selected:
+        raise ValueError("Every dataset is excluded: nothing to build")
+    # Parse every config's assertions and floor before building anything, so a
+    # typo in one fails at once rather than after the pack is written.
+    assertions = {name: load_assertions(configs[name]) for name in selected}
+    floors = {name: load_unit_floor(configs[name]) for name in selected}
     allowed = set(allow_failed_assertions)
     if unknown := allowed - set(selected):
         raise ValueError(
             f"--allow-failed-assertions names datasets not in this release: "
             f"{', '.join(sorted(unknown))}"
         )
+    allowed_incomplete = set(allow_incomplete)
     dataset_runs: list[tuple[str, int, Path]] = []
     # Runs that finished `partial`: what each is known to be missing.
     incomplete: dict[str, dict[str, Any]] = {}
+    overrides: list[dict[str, Any]] = [
+        {"dataset_name": name, "override": "exclude"} for name in excluded
+    ]
+    problems: list[str] = []
     for dataset_name in selected:
         run = get_latest_successful_run(dataset_name)
         if run is None:
-            raise ValueError(f"No successful dataset run found for {dataset_name}")
+            problems.append(f"no successful run of {dataset_name} (--exclude {dataset_name})")
+            continue
         artifact = get_dataset_run_artifact(run.id, artifact_type="statements_pack")
         if artifact is None:
             raise ValueError(f"Dataset run {run.id} has no statements artifact")
@@ -278,8 +304,10 @@ def run_release_build(
         dataset_runs.append((dataset_name, run.id, path))
         if run.status == "partial":
             units = json.loads(run.stats_json or "{}").get("units", {})
+            success = unit_success(units)
             incomplete[dataset_name] = {
                 "failed_units": units.get("failed", 0),
+                "unit_success": round(success, 4),
                 "failures_by_error": units.get("failures_by_error", {}),
                 "warnings_by_reason": units.get("warnings_by_reason", {}),
             }
@@ -290,6 +318,25 @@ def run_release_build(
                 units.get("failed", 0),
                 units.get("warnings", 0),
             )
+            floor = floors[dataset_name]
+            if floor is not None and success < floor:
+                if dataset_name in allowed_incomplete:
+                    overrides.append(
+                        {
+                            "dataset_name": dataset_name,
+                            "override": "allow_incomplete",
+                            "unit_success": round(success, 4),
+                            "min_unit_success": floor,
+                        }
+                    )
+                else:
+                    problems.append(
+                        f"run {run.id} of {dataset_name} has {success:.1%} of its units, "
+                        f"below its min_unit_success of {floor:.1%} "
+                        f"(--allow-incomplete {dataset_name})"
+                    )
+    if problems:
+        raise ValueError(f"Can't build a release: {'; '.join(problems)}")
 
     release = create_release(notes=notes)
     timer = PhaseTimer(f"release-build {release.id}")
@@ -356,7 +403,8 @@ def run_release_build(
             ],
             # Every check skipped on request, so a release that shipped past one
             # says so. Each lists the `min` assertions it let through.
-            "overrides": [
+            "overrides": overrides
+            + [
                 {
                     "dataset_name": name,
                     "override": "allow_failed_assertions",

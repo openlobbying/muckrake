@@ -249,6 +249,7 @@ def test_release_build_reports_partial_inputs(unit_dataset):
     [entry] = json.loads(manifest_path.read_text())["dataset_runs"]
     assert entry["incomplete"] == {
         "failed_units": 1,
+        "unit_success": 0.5,
         "failures_by_error": {"ValueError: bad unit": 1},
         "warnings_by_reason": {"page cap reached": 1},
     }

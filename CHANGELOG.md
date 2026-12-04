@@ -6,6 +6,19 @@ version can change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- `min_unit_success` in a dataset's config sets the share of a `partial` run's
+  units that must succeed for `release-build` to take it; below it the build
+  fails, unless `--allow-incomplete <dataset>`. `--exclude <dataset>` leaves a
+  dataset out of a release. The manifest records both, and each partial input's
+  `unit_success` ([#52](https://github.com/openlobbying/muckrake/issues/52)).
+
+### Changed
+
+- `release-build` names every dataset it can't build from at once (no usable
+  run, or below its floor), instead of stopping at the first.
+
 ## [0.7.0] - 2026-12-02
 
 Crawler checks, observations, release assertions, artifact pruning, and faster

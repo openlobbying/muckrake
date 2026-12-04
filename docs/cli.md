@@ -254,10 +254,11 @@ Usage: muckrake release-build [OPTIONS] [DATASET_NAME]...
 
   Build an immutable release artifact from dataset runs.
 
-  Each dataset's statements are checked against the `assertions:` in its config, and
-  entity references are checked against the release. A failed `min` assertion fails the
-  build; failed `max` assertions and broken references are logged and recorded in the
-  release manifest.
+  Each dataset needs a successful or partial run, and a partial run as many successful
+  units as its config's `min_unit_success` asks. Each dataset's statements are checked
+  against the `assertions:` in its config, and entity references against the release. A
+  failed `min` assertion fails the build; failed `max` assertions and broken references
+  are logged and recorded in the release manifest.
 
 Options:
   --notes TEXT                    Optional release notes
@@ -265,6 +266,12 @@ Options:
                                   Build even if DATASET fails a `min` assertion; the
                                   manifest records the override. Repeat for several
                                   datasets.
+  --allow-incomplete DATASET      Build even if DATASET's partial run is below its
+                                  min_unit_success; the manifest records the override.
+                                  Repeat for several datasets.
+  --exclude DATASET               Leave DATASET out of the release (one with no
+                                  successful run, say); the manifest records it. Repeat
+                                  for several datasets.
   --help                          Show this message and exit.
 ```
 
