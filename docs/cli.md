@@ -302,7 +302,8 @@ Usage: muckrake artifact-prune [OPTIONS]
   releases still building, every run a kept release was built from, each dataset's
   latest successful run, the run the next crawl reads first_seen dates from, its latest
   crawl (for --retry-failed) and runs still running. The runs and releases stay in the
-  database, with their artifacts marked deleted.
+  database, with their artifacts marked deleted. Runs whose process is gone from this
+  machine are first marked failed, with their files recorded.
 
 Options:
   --keep-runs INTEGER RANGE      Latest runs of each dataset to keep, on top of those

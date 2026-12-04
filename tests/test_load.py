@@ -85,30 +85,24 @@ def test_failed_load_keeps_previously_loaded_statements(make_dataset, monkeypatc
     assert sorted(e.get("name")[0] for e in _entities(name)) == ["ACME Ltd", "Jane Doe"]
 
 
-# The two tests below assert the DESIRED behaviour and are expected to fail
-# until muckrake#29 lands. strict=True means they flip the suite red the moment
-# the behaviour is fixed, prompting removal of the marker — so they can never
-# silently protect the current silent-no-op. Today run_load returns None without
-# raising; a missing pack usually means an upstream crawl produced no artifact,
-# which should surface as a failure rather than be skipped.
-
-
-@pytest.mark.xfail(
-    reason="muckrake#29: a missing statements pack should raise, not silently no-op",
-    strict=True,
-)
 def test_load_missing_pack_raises(make_dataset):
     name, pack_path = make_dataset(write_pack=False)
     assert not pack_path.exists()
 
-    with pytest.raises(Exception):  # noqa: B017 — exact type deferred to the muckrake#29 fix
+    with pytest.raises(FileNotFoundError, match=f"No statements pack for {name}"):
         run_load(name)
 
 
-@pytest.mark.xfail(
-    reason="muckrake#29: loading an unknown dataset should raise, not silently return None",
-    strict=True,
-)
 def test_load_unknown_dataset_raises():
-    with pytest.raises(Exception):  # noqa: B017 — exact type deferred to the muckrake#29 fix
+    with pytest.raises(ValueError, match="No datasets found"):
         run_load("dataset-that-does-not-exist")
+
+
+def test_loading_every_dataset_skips_one_never_crawled(make_dataset):
+    name, _ = make_dataset([{"schema": "Company", "properties": {"name": ["ACME Ltd"]}}])
+    uncrawled, _ = make_dataset(write_pack=False)
+
+    run_load()
+
+    assert [e.get("name") for e in _entities(name)] == [["ACME Ltd"]]
+    assert _statement_count(uncrawled) == 0

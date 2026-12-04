@@ -1,6 +1,6 @@
 # Instructions for AI agents
 
-Muckrake is the reusable FollowTheMoney data-pipeline core, published to PyPI. It provides dataset discovery, crawl execution, loading, release-building, dedupe, and NER support for application repos. Application-specific code — the OpenLobbying crawlers, FastAPI app, Svelte frontend, FtM schema extensions, and deployment assets — lives in the sibling `../openlobbying/` repo, which depends on this repo as an editable path dependency. Nothing OpenLobbying-specific belongs here (one exception remains: [crawl special-cases a dataset named "meetings"](https://github.com/openlobbying/muckrake/issues/53)). The only dataset here is the quickstart example in `examples/hello_dataset/`.
+Muckrake is the reusable FollowTheMoney data-pipeline core, published to PyPI. It provides dataset discovery, crawl execution, loading, release-building, dedupe, and NER support for application repos. Application-specific code — the OpenLobbying crawlers, FastAPI app, Svelte frontend, FtM schema extensions, and deployment assets — lives in the sibling `../openlobbying/` repo, which depends on this repo as an editable path dependency. Nothing OpenLobbying-specific belongs here. The only dataset here is the quickstart example in `examples/hello_dataset/`.
 
 **Hard constraint 🔒:** muckrake must stay standalone and project-agnostic (it is the "data plane" in the muckrake × UTI merge — see `../docs/projects/undertheinfluence/merge-plan.md`). It must never import, reference, or know about Django, Popolo, Wagtail, or UTI; projections to consumer schemas live in consumer repos. Litmus test for every change: could a brand-new project use muckrake without pulling in any UTI/Django code? `scripts/litmus.sh` checks this in CI.
 
@@ -46,7 +46,7 @@ The CLI (`src/muckrake/cli.py`) also exposes manual entity CRUD — `add`, `get`
 
 ### FollowTheMoney model bootstrap
 
-`src/muckrake/__init__.py` runs `_configure_ftm_model_path()` at import time: if extension schema dirs exist (from `MUCKRAKE_FTM_SCHEMA_PATHS` or `./ftm_schema_ext/` in the cwd), it overlays their YAMLs onto the upstream `followthemoney` schema in a tempdir and sets `FTM_MODEL_PATH` so all subsequent FtM imports see the merged model. Anything that uses FtM **must import `muckrake` first** — this is why `tests/conftest.py` exists; don't skip it in scripts or notebooks. Project-specific schema extensions belong in the consuming app repo, not here.
+`src/muckrake/__init__.py` runs `_configure_ftm_model_path()` at import time: if extension schema dirs exist (from `MUCKRAKE_FTM_SCHEMA_PATHS` or `./ftm_schema_ext/` in the cwd), it overlays their YAMLs onto the upstream `followthemoney` schema in `<tmp>/muckrake-ftm-model-<hash of the files>/` (made once per model and reused) and sets `FTM_MODEL_PATH` so all subsequent FtM imports see the merged model. Anything that uses FtM **must import `muckrake` first** — this is why `tests/conftest.py` exists; don't skip it in scripts or notebooks. Project-specific schema extensions belong in the consuming app repo, not here.
 
 ## FollowTheMoney and nomenklatura
 
@@ -61,7 +61,7 @@ Crawlers must crash loudly on uncertain data, never emit ambiguous or guessed in
 
 ## Environment
 
-`MUCKRAKE_DATABASE_URL` (working DB; SQLite default when unset), `MUCKRAKE_PUBLISHED_DATABASE_URL` (must be a separate DB: `release-publish` refuses to run when it equals the working DB URL, which is its default), `MUCKRAKE_DATA_PATH` / `MUCKRAKE_ARTIFACT_PATH` / `MUCKRAKE_DATASET_PATHS` overrides, `LLM_MODEL` plus `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY` for LLM-based NER (`LLM_MODEL` needs its provider prefix, `openrouter:` or `anthropic:`). The HTTP cache behind `fetch_text/json/html` is the working DB's `cache` table, and `dataset.observe_item/observe_content` keep their `observations` there too (one session per crawl, committed by `Dataset.close()`); only `fetch_resource` writes files (`data/datasets/<name>/resources/`). Full list: `docs/env.md` (generated). The nearest `.env` from the current working directory upward is loaded (`MUCKRAKE_ENV_FILE` overrides; skipped when `ENVIRONMENT=production`); see `.env.example`.
+`MUCKRAKE_DATABASE_URL` (working DB; SQLite default when unset), `MUCKRAKE_PUBLISHED_DATABASE_URL` (must be a separate DB: `release-publish` refuses to run when it equals the working DB URL, which is its default), `MUCKRAKE_DATA_PATH` / `MUCKRAKE_ARTIFACT_PATH` / `MUCKRAKE_DATASET_PATHS` overrides, `LLM_MODEL` plus `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY` for LLM-based NER (`LLM_MODEL` needs its provider prefix, `openrouter:` or `anthropic:`). The HTTP cache behind `fetch_text/json/html` is the working DB's `cache` table, and `dataset.observe_item/observe_content` keep their `observations` there too (one session per crawl, committed by `Dataset.close()`); only `fetch_resource` writes files (`data/datasets/<name>/resources/`), kept for ever unless the crawler passes `cache_days`. Full list: `docs/env.md` (generated). The nearest `.env` from the current working directory upward is loaded (`MUCKRAKE_ENV_FILE` overrides; skipped when `ENVIRONMENT=production`); see `.env.example`.
 
 ## Conventions
 
