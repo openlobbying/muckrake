@@ -99,7 +99,7 @@ def run_statistics(
         temp_directory=work_dir / "statistics.tmp",
     )
     try:
-        load_pack(conn, pack_path)
+        load_pack(conn, [pack_path])
         stats = dataset_stats(conn).get(dataset_name, DatasetStats())
         conn.execute("DROP TABLE stmts")
 

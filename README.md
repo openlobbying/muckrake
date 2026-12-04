@@ -142,8 +142,16 @@ and properties.
 
 Fetch sources with `dataset.fetch_text`, `fetch_json` or `fetch_html` (cached in
 the working database's `cache` table for `cache_days=N`) or `dataset.fetch_resource`
-(downloaded to `data/datasets/<name>/resources/`). Requests share a session that
-retries with backoff; set `MUCKRAKE_HTTP_MIN_INTERVAL` to rate-limit each host.
+(downloaded to `data/datasets/<name>/resources/`, and downloaded again once older
+than `cache_days=N`; without it the file is kept for ever, which suits a file whose
+name changes with its content). Requests share a session that retries with
+backoff; set `MUCKRAKE_HTTP_MIN_INTERVAL` to rate-limit each host. To re-run crawls
+from an old cache while developing, set `MUCKRAKE_CACHE_MAX_AGE_DAYS`: it lengthens
+every window to at least that many days, and never shortens one.
+
+Give each entity the same ID on every run, from the source's own identifiers;
+when an ID has to change, `dataset.rekey(old_id, new_id)` joins the two. See
+[Stable entity IDs](docs/entity-ids.md).
 
 A crawler should crash on data it can't interpret rather than emit a guess.
 [Strict crawling](docs/strict-crawling.md) describes how, and the helpers for it:
@@ -302,6 +310,12 @@ and fails if any dataset has none, so name the datasets you want when some have
 never been crawled. Set `MUCKRAKE_PUBLISHED_DATABASE_URL` to a separate database
 before publishing.
 
+A release is its input runs: unless an approved NER split changes their
+statements, it stores no pack of its own, and `release-publish` reads the runs'
+packs one after the other. `artifact-prune` keeps the inputs of every release it
+keeps, so they're there to publish; a release whose input pack was deleted can't
+be published. A release with NER splits writes its own pack.
+
 #### Release checks: assertions and references
 
 Before storing a release, `release-build` checks each dataset's statements against
@@ -360,18 +374,21 @@ assertion results (`bound`, `metric`, the schema, property or country, `threshol
 e.g. `Ownership:asset`) and target schema, with up to five `source -> target`
 examples each.
 
-The checks run in DuckDB over the release pack, in the build's temporary directory
-(set `TMPDIR` where `/tmp` is a small RAM disk), and spill to disk past DuckDB's
-memory limit. Without `NOMENKLATURA_DUCKDB_MEMORY` (MB) and
+The checks run in DuckDB over the release's packs, in the build's temporary directory
+under the artifact store (`<MUCKRAKE_ARTIFACT_PATH>/tmp/`), and spill to disk past
+DuckDB's memory limit. Without `NOMENKLATURA_DUCKDB_MEMORY` (MB) and
 `NOMENKLATURA_DUCKDB_THREADS`, DuckDB may use about 80% of RAM and a thread per
-core; export them in the shell, as `.env` is read too late for them
-([#119](https://github.com/openlobbying/muckrake/issues/119)).
+core; set them in the shell or in `.env`.
 
 `load` is atomic: every dataset in it is cleared and reloaded in a single
 transaction, so a load that fails partway leaves the previously loaded statements
-in place. A dataset with no statements pack is skipped with a warning, and its
-loaded statements are kept. `load <dataset> --run-id N` loads a specific
-immutable crawl run instead of the latest.
+in place. On Postgres it sends the packs to `COPY` and derives the rows in SQL,
+as publishing does; on SQLite it writes them in batches. `load <dataset>` fails
+when the dataset doesn't exist or has no statements pack, which usually means its
+crawl produced nothing. `load` without a name skips a dataset with no pack
+(configured but never crawled) with a warning, and keeps its loaded statements.
+`load <dataset> --run-id N` loads a specific immutable crawl run instead of the
+latest.
 
 Publishing writes the release's statements in a single transaction, so readers
 keep seeing the previous release until it commits, and a failure leaves the
@@ -406,8 +423,8 @@ the crawl for memory) and `NOMENKLATURA_DUCKDB_THREADS`.
 ### Deleting old artifacts
 
 Every crawl keeps its statements pack, unit ledger, entity delta and manifest under
-`MUCKRAKE_ARTIFACT_PATH`, and every release another pack, so the directory grows
-with each run. `artifact-prune` deletes the artifacts nothing needs any more:
+`MUCKRAKE_ARTIFACT_PATH`, and a release with NER splits another pack, so the
+directory grows with each run. `artifact-prune` deletes the artifacts nothing needs any more:
 
 ```bash
 uv run muckrake artifact-prune                    # list what it would delete
@@ -421,8 +438,13 @@ were built from. Of each dataset it keeps the `--keep-runs` latest runs
 (default 3), and, whatever their age, the latest successful or `partial` run
 (what `release-build` takes), the run the next crawl reads `first_seen` dates
 from, the latest crawl (for `--retry-failed`) and any run still marked
-`running`. muckrake can't tell a running crawl from one that was killed, so it
-lists those for you to check. Without `--yes` it only lists what it would delete
+`running`. Each run records the machine and process running it: before a crawl
+starts, and before `artifact-prune` plans, a run still marked `running` whose
+process is gone from this machine is marked `failed`, and the pack and unit
+ledger it left are recorded, so `--retry-failed` and later prunes treat it as any
+failed crawl. A run started on another machine or container (whose host name
+differs), or before muckrake recorded the process, can't be checked: those are
+listed for you to check. Without `--yes` it only lists what it would delete
 and how much space that frees. It deletes only files recorded in the working
 database: the runs and releases stay there, with their artifacts marked
 deleted, so `load --run-id` and `release-publish` of a pruned one fail with "has
