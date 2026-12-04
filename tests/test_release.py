@@ -9,9 +9,10 @@ from sqlalchemy import inspect, text
 
 from muckrake import settings
 from muckrake.artifacts import get_artifact_store
-from muckrake.db import init_database
+from muckrake.db import get_dataset_run_artifacts_table, init_database
 from muckrake.release import (
     get_release,
+    get_release_artifact,
     list_releases,
     run_release_build,
     run_release_publish,
@@ -44,6 +45,11 @@ def _register_successful_run(name: str, pack_path: Path) -> int:
     return run.id
 
 
+def _manifest(release_id: int) -> dict:
+    path = get_artifact_store().resolve_path(f"releases/{release_id}/manifest.json")
+    return json.loads(path.read_text())
+
+
 def _published_entities(name: str):
     store = get_sql_store([name], uri=settings.PUBLISHED_SQL_URI)
     return list(store.view(store.dataset).entities())
@@ -74,7 +80,8 @@ def test_release_records_build_and_publish_timings(make_dataset):
     assert built.built_at is not None and built.published_at is None
     timings = json.loads(built.stats_json)["timings"]
     assert set(timings) == {"build"}
-    assert {"ner_plan", "write_pack", "checks", "store_pack", "total"} == set(timings["build"])
+    # No NER split applies, so the release stores no pack of its own.
+    assert {"ner_plan", "write_pack", "checks", "total"} == set(timings["build"])
 
     run_release_publish(release_id)
     published = get_release(release_id)
@@ -125,31 +132,71 @@ def test_release_build_fails_with_nothing_to_build(make_dataset):
     name, _ = make_dataset(write_pack=False)
 
     before = len(list_releases(limit=1000))
-    with pytest.raises(ValueError, match="No successful dataset run"):
+    with pytest.raises(ValueError, match=f"no successful run of {name}"):
         run_release_build([name])
     assert len(list_releases(limit=1000)) == before
 
 
-@pytest.mark.xfail(
-    reason=(
-        "muckrake#30 (proposed): release-build should build from the datasets that "
-        "succeeded and exclude/record run-less ones, rather than aborting the whole "
-        "release. If #30 decides all-or-nothing is the intended contract, replace this "
-        "with a plain assertion of that behaviour."
-    ),
-    strict=True,
-)
-def test_release_build_includes_successful_datasets(make_dataset):
-    # Desired: one run-less dataset in the set must not block a release of the
-    # datasets that did succeed. Today run_release_build aborts the whole build.
+def test_a_dataset_without_a_run_fails_the_build_unless_excluded(make_dataset):
+    # #52 (folding in #30): a run-less dataset is named, not silently dropped, and
+    # --exclude leaves it out on purpose, recorded in the manifest.
     ready, ready_pack = make_dataset([{"schema": "Company", "properties": {"name": ["Ready Ltd"]}}])
     _register_successful_run(ready, ready_pack)
     missing, _ = make_dataset(write_pack=False)
 
-    before = len(list_releases(limit=1000))
-    release_id = run_release_build([ready, missing])
-    assert release_id is not None
-    assert len(list_releases(limit=1000)) == before + 1
+    with pytest.raises(ValueError, match=f"no successful run of {missing}"):
+        run_release_build([ready, missing])
+
+    release_id = run_release_build([ready, missing], exclude=[missing])
+    manifest = _manifest(release_id)
+    assert [run["dataset_name"] for run in manifest["dataset_runs"]] == [ready]
+    assert {"dataset_name": missing, "override": "exclude"} in manifest["overrides"]
+
+
+def _register_partial_run(name: str, pack_path: Path, succeeded: int, failed: int) -> int:
+    run_id = _register_successful_run(name, pack_path)
+    units = {"succeeded": succeeded, "carried": 0, "failed": failed}
+    finish_dataset_run(run_id, "partial", stats={"units": units})
+    return run_id
+
+
+def test_a_partial_run_below_its_floor_fails_the_build_unless_allowed(make_dataset):
+    name, pack_path = make_dataset(
+        [{"schema": "Company", "properties": {"name": ["ACME Ltd"]}}],
+        config={"min_unit_success": 0.6},
+    )
+    run_id = _register_partial_run(name, pack_path, succeeded=5, failed=5)
+
+    with pytest.raises(ValueError, match=f"run {run_id} of {name} has 50.0% of its units"):
+        run_release_build([name])
+
+    manifest = _manifest(run_release_build([name], allow_incomplete=[name]))
+    assert {
+        "dataset_name": name,
+        "override": "allow_incomplete",
+        "unit_success": 0.5,
+        "min_unit_success": 0.6,
+    } in manifest["overrides"]
+    assert manifest["dataset_runs"][0]["incomplete"]["unit_success"] == 0.5
+
+
+def test_a_partial_run_at_its_floor_is_built(make_dataset):
+    name, pack_path = make_dataset(
+        [{"schema": "Company", "properties": {"name": ["ACME Ltd"]}}],
+        config={"min_unit_success": 0.6},
+    )
+    _register_partial_run(name, pack_path, succeeded=6, failed=4)
+    assert _manifest(run_release_build([name]))["overrides"] == []
+
+
+def test_an_invalid_floor_is_refused(make_dataset):
+    name, pack_path = make_dataset(
+        [{"schema": "Company", "properties": {"name": ["ACME Ltd"]}}],
+        config={"min_unit_success": 60},
+    )
+    _register_successful_run(name, pack_path)
+    with pytest.raises(ValueError, match="Invalid min_unit_success"):
+        run_release_build([name])
 
 
 def test_failed_publish_keeps_previous_release(make_dataset, monkeypatch):
@@ -199,17 +246,20 @@ def test_artifacts_over_2_gib_are_recorded():
     finish_dataset_run(run.id, "succeeded")
 
 
-def _release_pack(release_id: int) -> Path:
-    from muckrake.release import get_release_artifact
+def _manifest(release_id: int) -> dict:
+    path = get_artifact_store().resolve_path(f"releases/{release_id}/manifest.json")
+    return json.loads(path.read_text())
 
+
+def _release_pack(release_id: int) -> Path:
     artifact = get_release_artifact(release_id, artifact_type="statements_pack")
     assert artifact is not None
     return get_artifact_store().resolve_path(artifact["storage_key"])
 
 
-def test_release_pack_is_its_inputs_end_to_end(make_dataset):
-    # Without NER replacements nothing changes, so the packs are copied, not
-    # parsed and written again: one header, then each pack's rows as they are.
+def test_release_without_ner_splits_is_published_from_its_inputs(make_dataset):
+    # #92: with nothing to change, a release stores no copy of its inputs' packs;
+    # its checks and publish read them in place, one after the other.
     first, first_pack = make_dataset([{"schema": "Company", "properties": {"name": ["ACME Ltd"]}}])
     second, second_pack = make_dataset([{"schema": "Person", "properties": {"name": ["Jane Doe"]}}])
     _register_successful_run(first, first_pack)
@@ -217,20 +267,32 @@ def test_release_pack_is_its_inputs_end_to_end(make_dataset):
 
     release_id = run_release_build([first, second])
 
-    header, *first_rows = first_pack.read_text().splitlines()
-    _, *second_rows = second_pack.read_text().splitlines()
-    assert _release_pack(release_id).read_text().splitlines() == [
-        header,
-        *first_rows,
-        *second_rows,
-    ]
-    # Written inside the artifact store and moved into place, not in /tmp.
+    assert get_release_artifact(release_id, artifact_type="statements_pack") is None
+    store = get_artifact_store()
+    assert not store.resolve_path(f"releases/{release_id}/statements.pack.csv").exists()
+    manifest = _manifest(release_id)
+    assert manifest["artifacts"] == []
+    assert [run["entity_count"] for run in manifest["dataset_runs"]] == [1, 1]
     assert list((get_artifact_store().root / "tmp").iterdir()) == []
     run_release_publish(release_id)
     assert {e.caption for e in _published_entities(first) + _published_entities(second)} == {
         "ACME Ltd",
         "Jane Doe",
     }
+
+
+def test_a_release_whose_input_pack_was_pruned_is_not_published(make_dataset):
+    name, pack_path = make_dataset([{"schema": "Company", "properties": {"name": ["ACME Ltd"]}}])
+    run_id = _register_successful_run(name, pack_path)
+    release_id = run_release_build([name])
+    table = get_dataset_run_artifacts_table()
+    with init_database().begin() as conn:
+        conn.execute(
+            table.update().where(table.c.dataset_run_id == run_id).values(deleted_at="now")
+        )
+
+    with pytest.raises(ValueError, match=f"input run {run_id} .* was it pruned"):
+        run_release_publish(release_id)
 
 
 def test_release_build_rejects_a_pack_with_another_header(make_dataset, monkeypatch):

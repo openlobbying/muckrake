@@ -149,7 +149,7 @@ def test_run_checks_counts_metrics(tmp_path):
         dataset.emit(entity)
         writer.close()
 
-    stats = run_checks(pack, tmp_path, Linker({})).stats["stats"]
+    stats = run_checks([pack], tmp_path, Linker({})).stats["stats"]
     assert stats.entity_count == 3
     assert stats.schemata == {"Company": 2, "Person": 1}
     assert stats.countries == {"md": 2, "ro": 1}
@@ -306,7 +306,7 @@ def test_run_checks_finds_the_common_schema_of_three_or_more(tmp_path):
             dataset.emit(entity)
         writer.close()
 
-    checks = run_checks(pack, tmp_path, Linker({}))
+    checks = run_checks([pack], tmp_path, Linker({}))
     stats = checks.stats["many"]
     assert stats.entity_count == 4
     # `both` is a Person and a Company, so it has no schema to count under.
