@@ -33,7 +33,7 @@ Deduplicate:
   dedupe           Interactively judge candidates.
   dedupe-manual    Manually merge entities as duplicates.
   dedupe-explode   Undo deduplication by exploding a merged cluster.
-  dedupe-edges     Deduplicate Representation edges across datasets in resolver.
+  dedupe-edges     Merge relationship edges that are one relationship, across datasets.
   resolver-export  Save the resolver's judgements to a JSON lines file (.gz to
                    compress).
   resolver-import  Add judgements from an export; pairs already judged here are kept as
@@ -150,9 +150,13 @@ Options:
 ## `muckrake xref`
 
 ```text
-Usage: muckrake xref [OPTIONS]
+Usage: muckrake xref [OPTIONS] [DATASET_NAME]...
 
   Generate deduplication candidates.
+
+  Loads the named datasets, or every dataset when none is named, and removes xref's
+  earlier suggestions about entities no longer among them. Suggestions are only removed
+  when every dataset loaded has a statements pack.
 
 Options:
   -l, --limit INTEGER       Candidate limit
@@ -215,11 +219,17 @@ Options:
 ```text
 Usage: muckrake dedupe-edges [OPTIONS] [DATASET_NAME]
 
-  Deduplicate Representation edges across datasets in resolver.
+  Merge relationship edges that are one relationship, across datasets.
+
+  Two edges of a schema merge when they have the same ends and role and their periods
+  touch or overlap (within --max-gap-days).
 
 Options:
   --max-gap-days INTEGER  Maximum allowed gap days between adjacent edges  [default: 1]
   --dry-run               Show changes only
+  --schema SCHEMA         Relationship schema to deduplicate (an edge with a period,
+                          such as Employment or Membership). Repeat for several.
+                          [default: Representation]
   --help                  Show this message and exit.
 ```
 
@@ -256,10 +266,11 @@ Usage: muckrake release-build [OPTIONS] [DATASET_NAME]...
 
   Build an immutable release artifact from dataset runs.
 
-  Each dataset's statements are checked against the `assertions:` in its config, and
-  entity references are checked against the release. A failed `min` assertion fails the
-  build; failed `max` assertions and broken references are logged and recorded in the
-  release manifest.
+  Each dataset needs a successful or partial run, and a partial run as many successful
+  units as its config's `min_unit_success` asks. Each dataset's statements are checked
+  against the `assertions:` in its config, and entity references against the release. A
+  failed `min` assertion fails the build; failed `max` assertions and broken references
+  are logged and recorded in the release manifest.
 
 Options:
   --notes TEXT                    Optional release notes
@@ -267,6 +278,12 @@ Options:
                                   Build even if DATASET fails a `min` assertion; the
                                   manifest records the override. Repeat for several
                                   datasets.
+  --allow-incomplete DATASET      Build even if DATASET's partial run is below its
+                                  min_unit_success; the manifest records the override.
+                                  Repeat for several datasets.
+  --exclude DATASET               Leave DATASET out of the release (one with no
+                                  successful run, say); the manifest records it. Repeat
+                                  for several datasets.
   --help                          Show this message and exit.
 ```
 
@@ -304,7 +321,8 @@ Usage: muckrake artifact-prune [OPTIONS]
   releases still building, every run a kept release was built from, each dataset's
   latest successful run, the run the next crawl reads first_seen dates from, its latest
   crawl (for --retry-failed) and runs still running. The runs and releases stay in the
-  database, with their artifacts marked deleted.
+  database, with their artifacts marked deleted. Runs whose process is gone from this
+  machine are first marked failed, with their files recorded.
 
 Options:
   --keep-runs INTEGER RANGE      Latest runs of each dataset to keep, on top of those

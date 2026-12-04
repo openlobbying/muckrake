@@ -1,5 +1,6 @@
 import logging
 import shutil
+from collections.abc import Iterable
 
 from followthemoney import model
 from nomenklatura import settings as nk_settings
@@ -72,7 +73,20 @@ def prune_stale_suggestions(resolver: Resolver, entity_ids: set[str] | None) -> 
     return len(stale)
 
 
+def _xref_dataset_names(names: Iterable[str] | None) -> list[str]:
+    """The datasets xref loads: those named, or every configured dataset."""
+    configured = [load_config(config).name for config in find_datasets()]
+    if not names:
+        return configured
+    names = list(dict.fromkeys(names))
+    unknown = [name for name in names if name not in configured]
+    if unknown:
+        raise ValueError(f"Unknown datasets: {', '.join(unknown)}")
+    return names
+
+
 def run_xref(
+    dataset_names: Iterable[str] | None = None,
     limit: int = 50000,
     threshold: float | None = None,
     algorithm: str = DefaultAlgorithm.NAME,
@@ -82,12 +96,16 @@ def run_xref(
 ) -> None:
     """Generate deduplication candidates.
 
+    With ``dataset_names``, only those datasets are loaded, and xref's suggestions
+    about entities outside them are pruned. A project with a configured dataset it
+    doesn't crawl can name the others, as for ``release-build``: otherwise the
+    missing pack stops xref from pruning anything.
+
     ``memory`` caps the DuckDB blocking index, in MB; without it,
     ``NOMENKLATURA_DUCKDB_MEMORY`` does, and without that DuckDB takes about 80%
     of RAM before it spills to disk.
     """
-    all_configs = find_datasets()
-    dataset_names = [load_config(c).name for c in all_configs]
+    dataset_names = _xref_dataset_names(dataset_names)
 
     algorithm_type = get_algorithm(algorithm)
     if algorithm_type is None:
