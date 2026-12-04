@@ -26,6 +26,13 @@ version can change behaviour.
   `original_value`; a value mapped to nothing is dropped without a warning
   ([#117](https://github.com/openlobbying/muckrake/issues/117)).
 
+### Changed
+
+- `load <dataset>` fails when the dataset doesn't exist or has no statements pack,
+  instead of logging and exiting 0. `load` without a name still skips datasets
+  without a pack, with a warning
+  ([#29](https://github.com/openlobbying/muckrake/issues/29)).
+
 ### Removed
 
 - `crawl` no longer quiets its loggers for a dataset named `meetings`, the last
