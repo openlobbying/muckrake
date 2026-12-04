@@ -8,6 +8,14 @@ version can change behaviour.
 
 ### Added
 
+- `dataset.fetch_resource` and `fetch_file` take `cache_days`: a file older than
+  that is downloaded again. Without it, a file is kept for ever, as before, so
+  pass it wherever a URL's content changes
+  ([#41](https://github.com/openlobbying/muckrake/issues/41)).
+- `MUCKRAKE_CACHE_MAX_AGE_DAYS` lengthens every fetcher's `cache_days` to at least
+  that many days, to re-run crawls from an old cache while developing. It never
+  shortens a window or caches what a crawler doesn't
+  ([#39](https://github.com/openlobbying/muckrake/issues/39)).
 - `dataset.rekey(old_id, new_id)` joins an entity's old ID to its new one when a
   crawler's ID recipe changes, with a positive judgement by `muckrake/rekey`, and
   `docs/entity-ids.md` says how to keep IDs stable
@@ -20,6 +28,9 @@ version can change behaviour.
 
 ### Fixed
 
+- A failed `fetch_resource` download no longer leaves a truncated file that later
+  crawls take for the whole one: the file is written beside its place and moved
+  in when complete.
 - `import muckrake` with schema extensions no longer leaves a new
   `muckrake-ftm-model-*` directory in the temporary directory each time: the
   merged model goes in one named after a hash of its files, made once and reused

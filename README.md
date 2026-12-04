@@ -142,8 +142,12 @@ and properties.
 
 Fetch sources with `dataset.fetch_text`, `fetch_json` or `fetch_html` (cached in
 the working database's `cache` table for `cache_days=N`) or `dataset.fetch_resource`
-(downloaded to `data/datasets/<name>/resources/`). Requests share a session that
-retries with backoff; set `MUCKRAKE_HTTP_MIN_INTERVAL` to rate-limit each host.
+(downloaded to `data/datasets/<name>/resources/`, and downloaded again once older
+than `cache_days=N`; without it the file is kept for ever, which suits a file whose
+name changes with its content). Requests share a session that retries with
+backoff; set `MUCKRAKE_HTTP_MIN_INTERVAL` to rate-limit each host. To re-run crawls
+from an old cache while developing, set `MUCKRAKE_CACHE_MAX_AGE_DAYS`: it lengthens
+every window to at least that many days, and never shortens one.
 
 Give each entity the same ID on every run, from the source's own identifiers;
 when an ID has to change, `dataset.rekey(old_id, new_id)` joins the two. See
