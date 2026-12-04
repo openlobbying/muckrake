@@ -397,8 +397,9 @@ def test_published_rows_match_reading_the_pack_in_python(make_dataset, published
 
 
 def test_a_copy_load_gives_the_rows_the_upsert_gave(make_dataset, published_postgres, monkeypatch):
-    # muckrake#94: on Postgres, load COPYs the pack. Its rows must be the
-    # row-by-row writer's, and other datasets' rows stay as they are.
+    # muckrake#94: on Postgres, load COPYs the packs, in place for a small part of
+    # the table and into a rebuilt table for most of it. Either way its rows are
+    # the row-by-row writer's, and other datasets' rows and the indexes stay.
     import muckrake.load as load_module
     from muckrake.store import get_sql_store as real_get_sql_store
 
@@ -407,28 +408,37 @@ def test_a_copy_load_gives_the_rows_the_upsert_gave(make_dataset, published_post
         "get_sql_store",
         lambda names: real_get_sql_store(names, uri=published_postgres),
     )
-    other, _ = make_dataset([{"schema": "Person", "properties": {"name": ["Jane Doe"]}}])
+    people = [
+        {"schema": "Person", "properties": {"name": [f"Person {n}"]}, "id": f"p{n}"}
+        for n in range(6)
+    ]
+    other, _ = make_dataset(people)
     name, _ = make_dataset(
-        [
-            {"schema": "Company", "properties": {"name": ["ACME Ltd"], "country": ["md"]}},
-            {"schema": "Person", "properties": {"name": ["Ion Rusu"], "birthDate": ["1970"]}},
-        ]
+        [{"schema": "Company", "properties": {"name": ["ACME Ltd"], "country": ["md"]}}]
     )
-    load_module.run_load(other)
     columns = (
         "id, entity_id, canonical_id, prop, prop_type, schema, value, original_value, "
         "dataset, origin, lang, external, first_seen, last_seen"
     )
-    others = _query(f"SELECT {columns} FROM statement WHERE dataset = '{other}' ORDER BY id")
 
-    load_module.run_load(name)
-    copied = _query(f"SELECT {columns} FROM statement WHERE dataset = '{name}' ORDER BY id")
+    def rows(dataset: str) -> list:
+        return _query(f"SELECT {columns} FROM statement WHERE dataset = '{dataset}' ORDER BY id")
+
+    def indexes() -> list:
+        return _query(
+            "SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'statement' "
+            "ORDER BY indexname"
+        )
+
+    load_module.run_load(other)  # into an empty table: rebuilt
+    others, before = rows(other), indexes()
+    load_module.run_load(name)  # a small part of the table: in place
+    copied = rows(name)
+    load_module.run_load(other)  # most of the table: rebuilt
+    assert rows(other) == others and rows(name) == copied
+    assert indexes() == before
+
     store = real_get_sql_store([name], uri=published_postgres)
     with store.writer() as writer:
         load_module.load_dataset_statements(name, writer)
-    upserted = _query(f"SELECT {columns} FROM statement WHERE dataset = '{name}' ORDER BY id")
-
-    assert copied and copied == upserted
-    assert (
-        _query(f"SELECT {columns} FROM statement WHERE dataset = '{other}' ORDER BY id") == others
-    )
+    assert copied and copied == rows(name)

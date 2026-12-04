@@ -4,7 +4,9 @@ import tempfile
 from pathlib import Path
 
 from followthemoney.statement.serialize import PackStatementWriter
-from sqlalchemy import delete, text
+from nomenklatura.db import make_statement_table
+from sqlalchemy import MetaData, Table, bindparam, delete, func, select, text
+from sqlalchemy.engine import Connection
 
 from muckrake.artifacts import get_artifact_store
 from muckrake.dataset import find_datasets, get_dataset_path, load_config
@@ -90,12 +92,72 @@ def _load_postgres(store: MergedSQLStore, dataset_names: list[str], run_id: int 
         with store.engine.connect() as conn:
             # nomenklatura's engines cap statements at NOMENKLATURA_DB_STMT_TIMEOUT.
             conn.execute(text("SET LOCAL statement_timeout = 0"))
-            conn.execute(delete(store.table).where(store.table.c.dataset.in_(loaded)))
             copy_packs(conn, packs, store.linker)
-            insert_statements(conn, store.table)
+            table = store.table
+            total = conn.execute(select(func.count()).select_from(table)).scalar_one()
+            replaced = conn.execute(
+                select(func.count()).select_from(table).where(table.c.dataset.in_(loaded))
+            ).scalar_one()
+            new = conn.execute(text("SELECT count(*) FROM pack_load")).scalar_one()
+            if 2 * new >= total - replaced + new:
+                # Most of the table is being written. Updating the live table's
+                # indexes row by row then costs as much as the old upsert (40
+                # minutes for a 12M-statement register), so build it aside.
+                _rebuild_table(conn, table, loaded)
+            else:
+                conn.execute(delete(table).where(table.c.dataset.in_(loaded)))
+                insert_statements(conn, table)
             conn.commit()
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def _rebuild_table(conn: Connection, table: Table, loaded: list[str]) -> None:
+    """Replace ``table`` with a copy holding the other datasets' rows and the copied
+    packs', indexed once at the end, as ``release-publish`` builds the published
+    table: an index built in one sort is many times faster than one updated row
+    by row. The copy gets the live table's own indexes and constraints, renamed to
+    theirs once it is swapped in, so readers see the old rows until the commit.
+    The search view depends on the table; ``run_load`` rebuilds it afterwards.
+    """
+    name, new = table.name, f"{table.name}_new"
+    schema = conn.execute(text("SELECT current_schema()")).scalar_one()
+    constraints = conn.execute(
+        text(
+            "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
+            "WHERE conrelid = CAST(:table AS regclass) AND contype IN ('p', 'u')"
+        ),
+        {"table": name},
+    ).all()
+    indexes = conn.execute(
+        text("SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = :s AND tablename = :t"),
+        {"s": schema, "t": name},
+    ).all()
+    owned = {constraint for constraint, _ in constraints}
+    conn.execute(text(f'CREATE TABLE "{new}" (LIKE "{name}" INCLUDING DEFAULTS)'))
+    conn.execute(
+        text(
+            f'INSERT INTO "{new}" SELECT * FROM "{name}" '
+            "WHERE dataset IS NULL OR dataset NOT IN :loaded"
+        ).bindparams(bindparam("loaded", expanding=True)),
+        {"loaded": loaded},
+    )
+    insert_statements(conn, make_statement_table(MetaData(), name=new))
+    for constraint, definition in constraints:
+        conn.execute(text(f'ALTER TABLE "{new}" ADD CONSTRAINT "{constraint}_new" {definition}'))
+    for index, definition in indexes:
+        if index in owned:
+            continue
+        definition = definition.replace(f"INDEX {index} ON", f"INDEX {index}_new ON", 1)
+        definition = definition.replace(f" ON {schema}.{name} ", f" ON {schema}.{new} ", 1)
+        conn.execute(text(definition))
+    conn.execute(text(f'ANALYZE "{new}"'))
+    conn.execute(text("DROP MATERIALIZED VIEW IF EXISTS entity_search"))
+    conn.execute(text(f'DROP TABLE "{name}"'))
+    conn.execute(text(f'ALTER TABLE "{new}" RENAME TO "{name}"'))
+    for index, _ in indexes:
+        # A constraint's index is renamed with it.
+        conn.execute(text(f'ALTER INDEX "{index}_new" RENAME TO "{index}"'))
 
 
 def run_load(dataset_name: str | None = None, run_id: int | None = None):
