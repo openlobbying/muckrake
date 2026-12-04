@@ -73,6 +73,10 @@ version can change behaviour.
 
 ### Fixed
 
+- The cluster web review no longer replaces a judgement made elsewhere (the
+  `dedupe` TUI, an import, xref) while the cluster was locked: judging such a
+  pair is refused, and the reviewer's queue drops it, as the pair review does
+  ([#151](https://github.com/openlobbying/muckrake/issues/151)).
 - An approved NER split applies only to the dataset it was approved for. It used
   to rewrite the same text in every dataset's statements at `load`, `xref` and
   `release-build` ([#26](https://github.com/openlobbying/muckrake/issues/26)).

@@ -348,10 +348,6 @@ def test_a_cluster_with_a_missing_entity_is_passed_over_unlocked(
     assert _members(get_next_dedupe_cluster("bob")) == {"a", "b"}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="cluster review doesn't check that a locked pair is still unjudged (#151)",
-)
 def test_a_locked_cluster_judged_elsewhere_is_refused(clock: Clock, view: FakeView) -> None:
     _suggest(("a", "b", 0.9))
     ada = get_next_dedupe_cluster("ada")
@@ -366,3 +362,22 @@ def test_a_locked_cluster_judged_elsewhere_is_refused(clock: Clock, view: FakeVi
             ["a", "b"], ["a", "b"], ada["locked_pairs"], "positive", "ada"
         )
     assert _judgement("a", "b") == Judgement.NEGATIVE
+
+
+def test_a_held_pair_judged_elsewhere_leaves_the_reviewers_cluster(
+    clock: Clock, view: FakeView
+) -> None:
+    _suggest(("a", "b", 0.9), ("c", "d", 0.8))
+    ada = get_next_dedupe_cluster("ada")
+    assert ada is not None
+    held = {(p["left_id"], p["right_id"]) for p in ada["locked_pairs"]}
+    with open_resolver() as resolver:
+        for left, right in held:
+            resolver.decide(left, right, Judgement.NEGATIVE, user="tui")
+
+    # Not shown the judged pair again: the next cluster, its lock released.
+    again = get_next_dedupe_cluster("ada")
+    assert again is not None
+    assert not held & {(p["left_id"], p["right_id"]) for p in again["locked_pairs"]}
+    bob = get_next_dedupe_cluster("bob")
+    assert bob is None
