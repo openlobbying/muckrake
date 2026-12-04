@@ -369,7 +369,8 @@ core; export them in the shell, as `.env` is read too late for them
 
 `load` is atomic: every dataset in it is cleared and reloaded in a single
 transaction, so a load that fails partway leaves the previously loaded statements
-in place. A dataset with no statements pack is skipped with a warning, and its
+in place. On Postgres it sends the packs to `COPY` and derives the rows in SQL,
+as publishing does; on SQLite it writes them in batches. A dataset with no statements pack is skipped with a warning, and its
 loaded statements are kept. `load <dataset> --run-id N` loads a specific
 immutable crawl run instead of the latest.
 

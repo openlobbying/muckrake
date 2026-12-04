@@ -1,14 +1,24 @@
 import logging
+import shutil
+import tempfile
 from pathlib import Path
 
-from sqlalchemy import text
+from followthemoney.statement.serialize import PackStatementWriter
+from sqlalchemy import delete, text
 
 from muckrake.artifacts import get_artifact_store
 from muckrake.dataset import find_datasets, get_dataset_path, load_config
-from muckrake.extract.ner.materialize import iter_dataset_statements
+from muckrake.extract.ner.materialize import (
+    iter_dataset_statements,
+    iter_transformed_statements,
+    load_approved_candidates,
+    plan_replacements,
+)
+from muckrake.packcopy import copy_packs, insert_statements
 from muckrake.runs import get_dataset_run, get_dataset_run_artifact
 from muckrake.search import refresh_search_index
-from muckrake.store import get_sql_store
+from muckrake.settings import DATA_PATH
+from muckrake.store import MergedSQLStore, get_sql_store
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +54,50 @@ def load_dataset_statements(dataset_name: str, writer, run_id: int | None = None
         writer.add_statement(stmt)
 
 
+def _load_postgres(store: MergedSQLStore, dataset_names: list[str], run_id: int | None) -> None:
+    """Replace the datasets' statements with their packs, by COPY (``packcopy``).
+
+    The packs' bytes go to Postgres, which parses and derives the rows, where the
+    row-by-row upsert parsed each statement in Python and sent it in batches. A
+    dataset with approved NER splits is copied from a pack with them applied.
+    """
+    candidates = load_approved_candidates()
+    DATA_PATH.mkdir(parents=True, exist_ok=True)
+    work_dir = Path(tempfile.mkdtemp(prefix="muckrake-load-", dir=DATA_PATH))
+    try:
+        packs: list[Path] = []
+        loaded: list[str] = []
+        for name in dataset_names:
+            pack = resolve_dataset_pack_path(name, run_id=run_id)
+            if not pack.exists():
+                log.warning(f"No statements found for {name}; keeping what is loaded")
+                continue
+            replacements = plan_replacements(name, pack, candidates)
+            if replacements:
+                split = work_dir / f"{name}.pack.csv"
+                with split.open("w") as fh:
+                    writer = PackStatementWriter(fh)
+                    for stmt in iter_transformed_statements(pack, name, replacements):
+                        writer.write(stmt)
+                    writer.close()
+                pack = split
+            log.info(f"Loading {name} into database...")
+            packs.append(pack)
+            loaded.append(name)
+        if not packs:
+            return
+        # Leaving the block without the commit below rolls the transaction back.
+        with store.engine.connect() as conn:
+            # nomenklatura's engines cap statements at NOMENKLATURA_DB_STMT_TIMEOUT.
+            conn.execute(text("SET LOCAL statement_timeout = 0"))
+            conn.execute(delete(store.table).where(store.table.c.dataset.in_(loaded)))
+            copy_packs(conn, packs, store.linker)
+            insert_statements(conn, store.table)
+            conn.commit()
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
 def run_load(dataset_name: str | None = None, run_id: int | None = None):
     configs = find_datasets(dataset_name)
     if not configs:
@@ -58,9 +112,12 @@ def run_load(dataset_name: str | None = None, run_id: int | None = None):
 
     # One transaction for every dataset: each is cleared and reloaded, and a
     # failure anywhere rolls back to what was loaded before.
-    with store.writer() as writer:
-        for ds_name in dataset_names:
-            load_dataset_statements(ds_name, writer, run_id=run_id)
+    if store.engine.dialect.name == "postgresql":
+        _load_postgres(store, dataset_names, run_id)
+    else:
+        with store.writer() as writer:
+            for ds_name in dataset_names:
+                load_dataset_statements(ds_name, writer, run_id=run_id)
 
     if store.engine.dialect.name == "postgresql":
         # Analyse so xref and dedupe plan their queries on the new rows. Not VACUUM:

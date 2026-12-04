@@ -1,18 +1,14 @@
 from __future__ import annotations
 
-import io
 import json
 import logging
 import shutil
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
-import psycopg
-from followthemoney import model
 from followthemoney.statement.serialize import PackStatementWriter, read_pack_statements
-from followthemoney.statement.util import BASE_ID, NON_LANG_TYPE_NAMES
 from nomenklatura.db import Session, get_engine, make_statement_table
 from nomenklatura.resolver import Linker, Resolver
 from sqlalchemy import MetaData, delete, desc, select, text, update
@@ -47,6 +43,7 @@ from muckrake.extract.ner.materialize import (
     load_approved_candidates,
     plan_replacements,
 )
+from muckrake.packcopy import copy_packs, insert_statements, pack_header
 from muckrake.runs import (
     detect_code_version,
     get_dataset_run_artifact,
@@ -59,9 +56,6 @@ from muckrake.store import get_sql_store
 from muckrake.timing import PhaseTimer
 
 log = logging.getLogger(__name__)
-
-# How much of a pack each write to COPY sends.
-COPY_CHUNK = 16 * 1024 * 1024
 
 
 @dataclass
@@ -417,7 +411,7 @@ def _concatenate_packs(paths: list[Path], target: Path) -> None:
     the pack skips. Publishing deduplicates and reads the pack the same way, so
     the published data is the same.
     """
-    header = _pack_header()
+    header = pack_header()
     with target.open("wb") as out:
         out.write(header)
         for path in paths:
@@ -499,8 +493,8 @@ def _swap_in_release_postgres(
     """Build the release in new tables and swap them in, in one transaction.
 
     The pack's bytes are streamed with COPY into a temporary table (see
-    ``_copy_pack``), and its rows deduplicated into ``statement_new`` with their
-    columns derived in SQL (``DERIVE_SQL``), along with a new search view.
+    ``packcopy.copy_packs``), and its rows deduplicated into ``statement_new`` with their
+    columns derived in SQL (``packcopy.DERIVE_SQL``), along with a new search view.
     Swapping is a few renames at the end, so readers see the previous release
     until the commit and are only blocked for the swap itself. Statements
     repeated in the pack resolve as the row-by-row upsert does: the last copy
@@ -526,21 +520,11 @@ def _swap_in_release_postgres(
     the build itself.
     """
     table = make_statement_table(MetaData(), name="statement_new")
-    columns = [column.name for column in table.columns]
-    column_sql = ", ".join(f'"{name}"' for name in columns)
-    group = "canonical_id, entity_id, id"
-    select_sql = ", ".join(
-        f"LAST_VALUE(first_seen) OVER (PARTITION BY {group} ORDER BY seq DESC "
-        'ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS "first_seen"'
-        if name == "first_seen"
-        else f'"{name}"'
-        for name in columns
-    )
     # Leaving the block without the commit below rolls the transaction back.
     with engine.connect() as conn:
         conn.execute(text("SET LOCAL statement_timeout = 0"))
         with timer.phase("copy"):
-            _copy_pack(conn, pack_path, linker)
+            copy_packs(conn, [pack_path], linker)
 
         with timer.phase("insert"):
             conn.execute(CreateTable(table))
@@ -553,13 +537,7 @@ def _swap_in_release_postgres(
             ).all()
             for name, _ in constraints:
                 conn.execute(text(f'ALTER TABLE statement_new DROP CONSTRAINT "{name}"'))
-            conn.execute(
-                text(
-                    f"INSERT INTO statement_new ({column_sql}) "
-                    f"SELECT DISTINCT ON ({group}) {select_sql} FROM ({DERIVE_SQL}) AS derived "
-                    f"ORDER BY {group}, seq DESC"
-                )
-            )
+            insert_statements(conn, table)
         with timer.phase("indexes"):
             for name, definition in constraints:
                 conn.execute(
@@ -584,114 +562,6 @@ def _swap_in_release_postgres(
             _rename_indexes(conn, "entity_search", "entity_search_new", "entity_search")
         with timer.phase("commit"):
             conn.commit()
-
-
-# A pack's columns, in its order, as COPY reads them.
-PACK_LOAD_COLUMNS = (
-    "entity_id",
-    "prop",
-    "value",
-    "dataset",
-    "lang",
-    "original_value",
-    "origin",
-    "external",
-    "first_seen",
-    "last_seen",
-    "id",
-)
-
-# The published rows, derived from the pack's text as followthemoney's
-# ``read_pack_statements`` and ``Statement.to_db_row`` would: the property
-# (``Company:name``) split into schema and name, with its type from the model,
-# and rows of unknown properties dropped; ``lang`` only for language types;
-# ``original_value`` only when it differs from the value; ``last_seen`` falling
-# back to ``first_seen``; timestamps from their first 19 characters, as
-# ``rigour.time.iso_datetime`` reads them; and the canonical ID from the
-# resolver. COPY reads an empty field as '' (see ``_copy_pack``), never NULL.
-DERIVE_SQL = """
-    SELECT l.seq, l.id, l.entity_id,
-           COALESCE(c.canonical_id, l.entity_id) AS canonical_id,
-           p.prop, p.prop_type, p.schema, l.value,
-           CASE WHEN l.original_value <> l.value THEN NULLIF(l.original_value, '') END
-               AS original_value,
-           l.dataset,
-           NULLIF(l.origin, '') AS origin,
-           CASE WHEN p.has_lang THEN NULLIF(l.lang, '') END AS lang,
-           l.external = 't' AS external,
-           CAST(NULLIF(left(l.first_seen, 19), '') AS timestamp) AS first_seen,
-           CAST(COALESCE(NULLIF(left(l.last_seen, 19), ''), NULLIF(left(l.first_seen, 19), ''))
-                AS timestamp) AS last_seen
-    FROM pack_load AS l
-    JOIN pack_props AS p ON p.qname = l.prop
-    LEFT JOIN pack_canonical AS c ON c.entity_id = l.entity_id
-"""
-
-
-def _pack_props() -> list[tuple[str, str, str, str, bool]]:
-    """Every ``Schema:prop`` a pack may name: schema, property, type, and whether
-    its statements keep a language (followthemoney drops it for some types)."""
-    rows = []
-    for schema in model.schemata.values():
-        rows.append((f"{schema.name}:{BASE_ID}", schema.name, BASE_ID, BASE_ID, True))
-        for name, prop in schema.properties.items():
-            has_lang = prop.type.name not in NON_LANG_TYPE_NAMES
-            rows.append((f"{schema.name}:{name}", schema.name, name, prop.type.name, has_lang))
-    return rows
-
-
-def _copy_pack(conn: Connection, pack_path: Path, linker: Linker[Any]) -> None:
-    """COPY the pack's bytes into ``pack_load``, with tables of the properties and
-    canonical IDs that ``DERIVE_SQL`` joins.
-
-    Postgres parses the CSV, so no statement passes through Python: before,
-    reading the pack and writing each row took most of a publish's CPU time.
-    ``seq`` numbers the rows in file order, which deduplication needs.
-    """
-    columns = ", ".join(PACK_LOAD_COLUMNS)
-    conn.execute(
-        text(
-            "CREATE TEMP TABLE pack_load ("
-            + ", ".join(f"{name} text" for name in PACK_LOAD_COLUMNS)
-            + ", seq bigint GENERATED ALWAYS AS IDENTITY) ON COMMIT DROP"
-        )
-    )
-    conn.execute(
-        text(
-            "CREATE TEMP TABLE pack_props (qname text PRIMARY KEY, schema text, prop text, "
-            "prop_type text, has_lang boolean) ON COMMIT DROP"
-        )
-    )
-    conn.execute(
-        text(
-            "CREATE TEMP TABLE pack_canonical (entity_id text PRIMARY KEY, canonical_id text) "
-            "ON COMMIT DROP"
-        )
-    )
-    driver = cast(psycopg.Connection[Any], conn.connection.driver_connection)
-    with driver.cursor() as cursor:
-        with cursor.copy("COPY pack_props FROM STDIN") as copy:
-            for row in _pack_props():
-                copy.write_row(row)
-        with cursor.copy("COPY pack_canonical FROM STDIN") as copy:
-            for entity_id, canonical_id in linker.mappings():
-                copy.write_row((str(entity_id), str(canonical_id)))
-        with pack_path.open("rb") as fh:
-            if fh.readline() != _pack_header():
-                raise ValueError(f"{pack_path} isn't a statements pack with the expected header")
-            # FORCE_NOT_NULL: an empty field is '', as Python's csv reads it, not NULL.
-            options = f"FORMAT csv, FORCE_NOT_NULL ({columns})"
-            with cursor.copy(f"COPY pack_load ({columns}) FROM STDIN ({options})") as copy:
-                while chunk := fh.read(COPY_CHUNK):
-                    copy.write(chunk)
-    conn.execute(text("ANALYZE pack_load"))
-    conn.execute(text("ANALYZE pack_canonical"))
-
-
-def _pack_header() -> bytes:
-    buffer = io.StringIO()
-    PackStatementWriter(buffer).close()
-    return buffer.getvalue().encode("utf-8")
 
 
 def _rename_indexes(conn: Connection, relation: str, old: str, new: str) -> None:
