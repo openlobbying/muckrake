@@ -14,6 +14,8 @@ from muckrake.runs import (
     create_dataset_run,
     detect_code_version,
     finish_dataset_run,
+    get_dataset_run_artifact,
+    get_dead_runs,
     get_latest_crawl_run,
     get_latest_successful_artifact,
     make_storage_prefix,
@@ -196,6 +198,40 @@ def log_unit_summary(dataset_name: str, summary: dict[str, Any]) -> None:
         log.warning("Re-run the failed units with: muckrake crawl %s --retry-failed", dataset_name)
 
 
+def close_dead_runs() -> list[int]:
+    """Mark failed the crawls this machine started whose process is gone; return their IDs.
+
+    A crawl killed outright (the OOM killer, ``kill -9``) never records its status
+    or its files. Its pack and unit ledger are recorded now, as a failed crawl's
+    are, so ``--retry-failed`` can carry its units over and ``artifact-prune`` can
+    delete them later. Files are recorded only if the run has none recorded yet
+    and both exist: a crawl streamed to stdout, or killed before it opened them,
+    has none.
+    """
+    store = get_artifact_store()
+    closed = []
+    for run in get_dead_runs():
+        prefix = make_storage_prefix(run.dataset_name, run.id)
+        files = [f"{prefix}/{name}" for name in ("statements.pack.csv", "units.jsonl")]
+        if get_dataset_run_artifact(run.id) is None and all(
+            store.resolve_path(key).exists() for key in files
+        ):
+            record_run_artifacts(
+                store,
+                run.id,
+                run.dataset_name,
+                prefix,
+                "failed",
+                run.code_version,
+                run.config_version,
+            )
+        message = f"Process {run.pid} on {run.host} ended without finishing the run (killed?)"
+        finish_dataset_run(run.id, "failed", error_message=message)
+        log.warning("Run %s of %s marked failed: %s", run.id, run.dataset_name, message)
+        closed.append(run.id)
+    return closed
+
+
 def run_crawl(config_path: Path, output: str | None = None, retry_failed: bool = False):
     """Crawl one dataset into a new immutable run artifact.
 
@@ -206,6 +242,7 @@ def run_crawl(config_path: Path, output: str | None = None, retry_failed: bool =
     ds_config = load_config(config_path)
     dataset_name = ds_config.name
     streaming = output is not None and output == "-"
+    close_dead_runs()
     if streaming and retry_failed:
         raise ValueError("--retry-failed cannot be combined with streaming output")
 

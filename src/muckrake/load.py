@@ -42,10 +42,19 @@ def resolve_dataset_pack_path(dataset_name: str, run_id: int | None = None) -> P
     return get_dataset_path(dataset_name) / "statements.pack.csv"
 
 
-def load_dataset_statements(dataset_name: str, writer, run_id: int | None = None):
-    """Replace a dataset's statements with its pack, inside the writer's transaction."""
+def load_dataset_statements(
+    dataset_name: str, writer, run_id: int | None = None, required: bool = True
+):
+    """Replace a dataset's statements with its pack, inside the writer's transaction.
+
+    A missing pack fails the load, since it usually means the crawl produced
+    nothing. With ``required`` false (loading every dataset, some perhaps never
+    crawled), it is skipped with a warning and what is loaded stays.
+    """
     pack_path = resolve_dataset_pack_path(dataset_name, run_id=run_id)
     if not pack_path.exists():
+        if required or run_id is not None:
+            raise FileNotFoundError(f"No statements pack for {dataset_name}: {pack_path}")
         log.warning(f"No statements found for {dataset_name}; keeping what is loaded")
         return
 
@@ -56,7 +65,9 @@ def load_dataset_statements(dataset_name: str, writer, run_id: int | None = None
         writer.add_statement(stmt)
 
 
-def _load_postgres(store: MergedSQLStore, dataset_names: list[str], run_id: int | None) -> None:
+def _load_postgres(
+    store: MergedSQLStore, dataset_names: list[str], run_id: int | None, required: bool
+) -> None:
     """Replace the datasets' statements with their packs, by COPY (``packcopy``).
 
     The packs' bytes go to Postgres, which parses and derives the rows, where the
@@ -72,6 +83,8 @@ def _load_postgres(store: MergedSQLStore, dataset_names: list[str], run_id: int 
         for name in dataset_names:
             pack = resolve_dataset_pack_path(name, run_id=run_id)
             if not pack.exists():
+                if required or run_id is not None:
+                    raise FileNotFoundError(f"No statements pack for {name}: {pack}")
                 log.warning(f"No statements found for {name}; keeping what is loaded")
                 continue
             replacements = plan_replacements(name, pack, candidates)
@@ -161,10 +174,14 @@ def _rebuild_table(conn: Connection, table: Table, loaded: list[str]) -> None:
 
 
 def run_load(dataset_name: str | None = None, run_id: int | None = None):
+    """Load one dataset's statements into the working database, or every dataset's.
+
+    A named dataset must exist and have a statements pack. Loading every dataset
+    skips those without one (configured but never crawled), with a warning.
+    """
     configs = find_datasets(dataset_name)
     if not configs:
-        log.error(f"No datasets found matching '{dataset_name}'")
-        return
+        raise ValueError(f"No datasets found matching '{dataset_name}'")
 
     if run_id is not None and len(configs) != 1:
         raise ValueError("--run-id requires exactly one dataset")
@@ -174,12 +191,13 @@ def run_load(dataset_name: str | None = None, run_id: int | None = None):
 
     # One transaction for every dataset: each is cleared and reloaded, and a
     # failure anywhere rolls back to what was loaded before.
+    required = dataset_name is not None
     if store.engine.dialect.name == "postgresql":
-        _load_postgres(store, dataset_names, run_id)
+        _load_postgres(store, dataset_names, run_id, required=required)
     else:
         with store.writer() as writer:
             for ds_name in dataset_names:
-                load_dataset_statements(ds_name, writer, run_id=run_id)
+                load_dataset_statements(ds_name, writer, run_id=run_id, required=required)
 
     if store.engine.dialect.name == "postgresql":
         # Analyse so xref and dedupe plan their queries on the new rows. Not VACUUM:
