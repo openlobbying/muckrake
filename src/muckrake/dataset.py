@@ -10,14 +10,14 @@ from datapatch import Lookup, get_lookups
 from followthemoney import Dataset as FTMDataset
 from followthemoney.statement import Statement
 from followthemoney.statement.entity import StatementEntity
+from idschemes import make_hashed_id, make_org_id
 from lxml.html import HtmlElement
 from nomenklatura.cache import Cache
 from nomenklatura.db import Session, make_session
 from nomenklatura.judgement import Judgement
 from nomenklatura.resolver import Resolver
-from org_id import make_hashed_id, make_org_id
 
-import muckrake.db  # noqa: F401  (gives org-ids precedence as canonical IDs)
+import muckrake.db  # noqa: F401  (ranks canonical IDs with idschemes)
 from muckrake.entity import CrawlEntity
 from muckrake.extract.fetch import fetch_file, fetch_html, fetch_json, fetch_text
 from muckrake.observations import Observations
@@ -364,7 +364,7 @@ class Dataset:
         resolver joins them, so links to the old ID, and judgements made against
         it, reach the new one. Call it once for each changed ID in the crawl that
         ships the new recipe, then remove the call: the judgement stays (see
-        org-id's docs/entity-ids.md). It does nothing if the two are already one cluster,
+        idschemes' docs/entity-ids.md). It does nothing if the two are already one cluster,
         and fails if a judgement keeps them apart. Committed with the crawl, by
         ``close()``.
         """

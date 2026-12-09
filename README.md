@@ -152,8 +152,8 @@ every window to at least that many days, and never shortens one.
 
 Give each entity the same ID on every run, from the source's own identifiers;
 when an ID has to change, `dataset.rekey(old_id, new_id)` joins the two. See
-[Stable entity IDs](https://github.com/openlobbying/org-id/blob/main/docs/entity-ids.md),
-in org-id, with the identity policy it follows.
+[Stable entity IDs](https://github.com/openlobbying/idschemes/blob/main/docs/entity-ids.md),
+in idschemes, with the identity policy it follows.
 
 A crawler should crash on data it can't interpret rather than emit a guess.
 [Strict crawling](docs/strict-crawling.md) describes how, and the helpers for it:

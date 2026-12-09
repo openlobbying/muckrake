@@ -60,6 +60,12 @@ version can change behaviour.
 
 ### Changed
 
+- muckrake depends on `idschemes` (`>=0.4.0`), the new name of `org-id`, and
+  ranks resolver IDs with its `weight()`: org-ids, then hashed personal numbers,
+  Wikidata QIDs, `NK-` IDs and the rest. Only the org-id weight moves (4 to 5),
+  so no canonical ID changes. `make_id(reg_nr=..., register="MD-IDNP")` now
+  raises rather than putting a personal number in an ID
+  ([idschemes#6](https://github.com/openlobbying/idschemes/issues/6)).
 - plyvel is an optional extra, `muckrake[leveldb]`, needed only by `xref`,
   `dedupe`, `dedupe-edges` and `export`, which say so when it's missing. Installing
   muckrake no longer needs the LevelDB headers. A project that runs those
