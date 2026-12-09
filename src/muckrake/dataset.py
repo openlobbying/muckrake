@@ -364,7 +364,7 @@ class Dataset:
         resolver joins them, so links to the old ID, and judgements made against
         it, reach the new one. Call it once for each changed ID in the crawl that
         ships the new recipe, then remove the call: the judgement stays (see
-        docs/entity-ids.md). It does nothing if the two are already one cluster,
+        org-id's docs/entity-ids.md). It does nothing if the two are already one cluster,
         and fails if a judgement keeps them apart. Committed with the crawl, by
         ``close()``.
         """
