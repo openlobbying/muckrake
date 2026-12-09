@@ -5,9 +5,9 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any, cast
 
+from idschemes import is_canonical, weight
 from nomenklatura.db import Session, get_engine, get_metadata, make_session, make_statement_table
 from nomenklatura.resolver import Identifier, Linker, Resolver
-from org_id import is_org_id
 from sqlalchemy import (
     BigInteger,
     Column,
@@ -26,20 +26,17 @@ from muckrake.settings import PUBLISHED_SQL_URI, SQL_URI
 
 log = logging.getLogger(__name__)
 
-# Monkey patch Nomenklatura's Identifier to prioritize org-id.guide IDs.
-# This ensures GB-COH- style IDs win over NK- or Q- IDs during merges.
+# Monkey patch Nomenklatura's Identifier to rank IDs with idschemes, so that
+# org-ids (GB-COH-..., MD-IDNO-...) win merges over NK- and Q- IDs. idschemes
+# ranks, highest first: org-ids (5), hashed personal numbers (4), Wikidata QIDs
+# (3), NK- IDs (2) and everything else (1). Weights 1 to 3 are nomenklatura's own.
 _original_identifier_init = Identifier.__init__
 
 
 def _patched_identifier_init(self, id: str) -> None:
     _original_identifier_init(self, id)
-    if is_org_id(id):
-        # Weight 1: Hashed/Dataset IDs
-        # Weight 2: NK- (Nomenklatura random)
-        # Weight 3: Q (Wikidata)
-        # Weight 4: Org-IDs (Companies House, etc)
-        self.weight = 4
-        self.canonical = True
+    self.weight = weight(id)
+    self.canonical = is_canonical(id)
 
 
 Identifier.__init__ = _patched_identifier_init  # type: ignore[method-assign]

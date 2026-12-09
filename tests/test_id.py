@@ -41,7 +41,7 @@ def test_make_org_id_normalises_whitespace_and_case():
 
 
 def test_make_org_id_unknown_register_is_fallback_identifier():
-    # Unknown registers do not fail; org-id emits a scheme-prefixed fallback id
+    # Unknown registers do not fail; idschemes emits a scheme-prefixed fallback id
     # (with a UserWarning). Verified behaviour, not a guess.
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -77,9 +77,23 @@ def test_dataset_make_id_requires_register_with_reg_nr(tmp_path):
 
 
 def test_org_id_registry_default_is_cached():
-    # org-id >= 0.1.1 (org-id#2, muckrake#21) caches Registry.default(), so
+    # idschemes (org-id >= 0.1.1, org-id#2, muckrake#21) caches Registry.default(), so
     # make_id no longer re-parses the bundled registry JSON on every call — the
     # hot loop found in docs#38. Guards against a regression to a per-call rebuild.
-    from org_id import Registry
+    from idschemes import Registry
 
     assert Registry.default() is Registry.default()
+
+
+def test_resolver_ranks_ids_with_idschemes():
+    from nomenklatura.resolver import Identifier
+
+    import muckrake.db  # noqa: F401  (patches Identifier)
+
+    org = Identifier("GB-COH-01234567")
+    qid = Identifier("Q42")
+    nk = Identifier("NK-6Y3pnBbe9LXNcrsdTmLJAE")
+    hashed = Identifier(make_hashed_id("pre", "a"))
+    assert org > qid > nk > hashed
+    assert org.canonical and qid.canonical and nk.canonical
+    assert not hashed.canonical

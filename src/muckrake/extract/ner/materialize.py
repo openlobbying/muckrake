@@ -7,7 +7,7 @@ from typing import Any, NamedTuple
 from followthemoney import model
 from followthemoney.statement import Statement
 from followthemoney.statement.serialize import read_pack_statements
-from org_id import make_hashed_id
+from idschemes import make_hashed_id
 from sqlalchemy import text
 
 from .pipeline import text_fingerprint
